@@ -123,8 +123,9 @@ jobs:
 
       - name: CUPS-Tests
         run: >-
-          dart test test/cups_spooler_test.dart test/spooler_cups_test.dart
-          test/system_drucker_test.dart test/drucker_messung_test.dart
+          dart test test/cups_spooler_test.dart test/cups_agent_test.dart
+          test/spooler_cups_test.dart test/system_drucker_test.dart
+          test/drucker_messung_test.dart
           --reporter expanded
 
       - name: Messwerkzeug gegen CUPS

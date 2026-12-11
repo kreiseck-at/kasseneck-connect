@@ -33,6 +33,51 @@ jobs:
         # Öffnen, die Variable würde ihn aushebeln.
         run: dart test --reporter expanded
 
+  windows-spooler:
+    name: Windows-Spooler
+    # Drucker am PC (kind: system) gegen den echten Spooler: Liste, RAW mit
+    # allen 256 Bytewerten, zwei Bons hintereinander, ein hängender Auftrag
+    # wird gelöscht. Kein Gerät nötig: „Generic / Text Only“ schreibt an einen
+    # Datei-Anschluss, der TCP-Anschluss zeigt ins Leere (TEST-NET-1).
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.12.1
+
+      - name: Abhängigkeiten holen
+        run: dart pub get
+
+      - name: Testdrucker einrichten
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $datei = Join-Path $env:RUNNER_TEMP 'kasseneck-bon.prn'
+          try {
+            Start-Service Spooler
+            Add-PrinterDriver -Name 'Generic / Text Only'
+            Add-PrinterPort -Name $datei
+            Add-Printer -Name 'Kasseneck Test' -DriverName 'Generic / Text Only' -PortName $datei
+          } catch {
+            # Ohne Treiber überspringen die Tests mit Grund (sichtbar).
+            Write-Output "::warning::Testdrucker nicht einrichtbar: $_"
+            exit 0
+          }
+          Add-Content $env:GITHUB_ENV 'KASSENECK_SPOOLER_DRUCKER=Kasseneck Test'
+          Add-Content $env:GITHUB_ENV "KASSENECK_SPOOLER_DATEI=$datei"
+          try {
+            Add-PrinterPort -Name 'IP_192.0.2.1' -PrinterHostAddress '192.0.2.1'
+            Add-Printer -Name 'Kasseneck Haengt' -DriverName 'Generic / Text Only' -PortName 'IP_192.0.2.1'
+            Add-Content $env:GITHUB_ENV 'KASSENECK_SPOOLER_HAENGT=Kasseneck Haengt'
+          } catch {
+            Write-Output "::warning::Warteschlange ohne Gerät nicht einrichtbar: $_"
+          }
+          Get-Printer | Format-Table Name, DriverName, PortName, PrinterStatus -AutoSize
+
+      - name: Spooler-Tests
+        run: dart test test/windows_spooler_test.dart test/system_drucker_test.dart --reporter expanded
+
   build:
     name: Binary ${{ matrix.label }}
     needs: test

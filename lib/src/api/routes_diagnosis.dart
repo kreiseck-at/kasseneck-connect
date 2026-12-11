@@ -58,5 +58,7 @@ Future<Response> handleDiagnosis(AgentContext ctx, Request request) async {
     'relocations': <Map<String, Object?>>[
       for (final w in config.relocations) w.toJson(),
     ],
+    if (ctx.systemDrucker case final systemDrucker?)
+      'systemPrinters': await systemDrucker(),
   });
 }

@@ -5,6 +5,55 @@ Alle nennenswerten Änderungen an Kasseneck Connect. Die Versionsnummer folgt
 `lib/src/version.dart` und wird über `GET /v1/status` sowie im Update-Feed
 gemeldet.
 
+## 1.6.0 — noch nicht veröffentlicht
+
+USB-Bondrucker am Windows-PC über die Windows-Druckerwarteschlange. Ein
+doppelter Bon ist schlimmer als ein fehlender: Connect löscht jeden
+gescheiterten eigenen Auftrag aus der Warteschlange, damit ihn Windows nicht
+nach dem Einschalten druckt.
+
+- **Neue Anbindung `kind: "system"`** mit `queue` (Name der Windows-
+  Warteschlange, 1 bis 256 Zeichen, ohne Steuerzeichen) statt `host`/`port`.
+  Nur mit der Fähigkeit `system_printers`, die es nur unter Windows gibt;
+  sonst ist `system` eine unbekannte Anbindung wie bis 1.5.0.
+- **`GET /v1/printers/system`:** die Drucker des PCs (Warteschlange, Anschluss,
+  Treiber, Standard, `likelyReceipt`, `raw`, `state`, `configuredId`) ohne
+  PDF, XPS, OneNote, Fax und Datei-Anschlüsse; vermutliche Bondrucker zuerst.
+  Abgeschaltet oder außerhalb von Windows 404 wie ein unbekannter Pfad.
+- **Druck:** RAW über `winspool.drv` (FFI, eigener Isolate), Dokumentname
+  immer „Kasseneck Bon“. Vor dem ersten Byte prüft Connect die Warteschlange:
+  fehlt, angehalten, offline, Papier leer, Deckel offen oder noch wartende
+  Aufträge – dann kein Byte und `printer_offline`, `paper_out`, `cover_open`
+  bzw. `printer_not_ready`. Danach beobachtet Connect den Auftrag alle 150 ms
+  bis 1,5 s vor dem Zeitlimit; Fehlerstatus oder Zeit um: der Auftrag wird
+  gelöscht. `mayHavePrinted: false` nur, wenn er nachweislich gelöscht ist und
+  nie gedruckt hat; sonst `true`. Kein zweiter Versuch aus der Warteschlange
+  von Connect – die Windows-Warteschlange hält und wiederholt selbst.
+- **Neuer Fehlercode `raw_unsupported`:** der Windows-Treiber nimmt keine
+  Bon-Daten an (v4-/XPS-Treiber). Kein Byte gesendet.
+- **Für Systemdrucker entfällt** Kennung (GS I, ARP), Wiederfinden,
+  Papier/Deckel über `DLE EOT` und das Warten auf das Ende der Verbindung. Der
+  Statustakt fragt nur den Zustand der Warteschlange.
+- **Not-Aus:** `disabledFeatures: ["system_printers"]` – die Fähigkeit
+  verschwindet, die Liste antwortet 404, ein eingerichteter Systemdrucker
+  meldet `printer_offline` mit „USB-Druck ist in Kasseneck Connect
+  abgeschaltet.“
+- **Downgrade auf 1.5.0:** 1.5.0 liest einen Systemdrucker als `tcp9100` ohne
+  Adresse (er druckt dort nicht) und behält `queue` als unbekanntes Feld. 1.6.0
+  heilt ihn danach wieder zu `system`.
+- **Diagnose und `doctor`** zeigen die Warteschlange je Drucker und die Drucker
+  am PC (Anschluss, Treiber, RAW, Aufträge in der Warteschlange).
+- Zwei Punkte über die Spec hinaus: Scheitert das Schreiben nach dem ersten
+  Byte, gilt dieselbe Regel wie nach dem Zeitlimit (löschen, `false` nur ohne
+  Druck). Und gezählt werden nur Aufträge, die noch nicht gedruckt sind
+  (`EnumJobsW`) – ein eben gedruckter Bon steht in Windows noch einen
+  Augenblick in der Warteschlange und hielte sonst den nächsten auf. Ein halb
+  geschriebenes Dokument verwirft Connect mit `AbortPrinter`, nie mit
+  `EndDocPrinter`.
+- **Status-Bits noch nicht am Gerät gemessen:** die Auslegung folgt der
+  Windows-Dokumentation; Messung und Abnahme am Windows-PC mit USB-Bondrucker
+  kommen vor der Veröffentlichung.
+
 ## 1.5.0 — 2026-11-13
 
 Grundsatz: nie schlechter als 1.4.2 – „es darf nicht kaputt gehen“ geht vor

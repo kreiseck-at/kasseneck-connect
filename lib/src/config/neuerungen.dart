@@ -37,7 +37,13 @@ enum Neuerung {
 
   /// Update und Neustart während laufender Vorgänge sperren
   /// (`update_device_busy`, `restart_busy`, `betrieb.lock`).
-  betriebSperre('busy_lock');
+  betriebSperre('busy_lock'),
+
+  /// Drucker des Betriebssystems (`kind: system`, ab 1.6.0): Liste
+  /// `GET /v1/printers/system` und Druck über die Windows-Warteschlange.
+  /// Abgeschaltet gibt es die Liste nicht, und ein eingerichteter
+  /// Systemdrucker steht offline – kein Byte geht hinaus.
+  systemDrucker('system_printers');
 
   const Neuerung(this.wireName);
 

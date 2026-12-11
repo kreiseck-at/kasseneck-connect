@@ -27,7 +27,12 @@ enum PrinterKind {
   tcp9100('tcp9100', 9100),
 
   /// Epson ePOS-Print über HTTP(S).
-  epos('epos', 80);
+  epos('epos', 80),
+
+  /// Drucker des Betriebssystems (Windows-Druckerwarteschlange, Datentyp RAW):
+  /// etwa ein Bondrucker, der nur USB hat. Statt `host`/`port` zählt [PrinterConfig.queue]
+  /// (ab 1.6.0, Neuerung `system_printers`).
+  system('system', 0);
 
   const PrinterKind(this.wireName, this.defaultPort);
 
@@ -38,6 +43,11 @@ enum PrinterKind {
   final int defaultPort;
 
   /// Liest eine Anbindungsart; unbekannte Werte werden zu [tcp9100].
+  ///
+  /// So liest auch 1.5.0 einen Systemdrucker (`system`): als `tcp9100` mit
+  /// leerem `host` – er steht dann offline, ein Fehldruck ist ausgeschlossen,
+  /// und `queue` überlebt als Feld einer neueren Fassung ([PrinterConfig.fromJson]
+  /// heilt das beim Laden).
   static PrinterKind fromWireName(Object? value) {
     for (final kind in PrinterKind.values) {
       if (kind.wireName == value) return kind;
@@ -94,6 +104,7 @@ class PrinterConfig {
     this.statusCapableAt,
     this.idQueryUnansweredAt,
     this.idQueryMissedAt,
+    this.queue,
     Map<String, Object?>? extras,
   }) : port = port ?? kind.defaultPort,
        extras = Map<String, Object?>.unmodifiable(
@@ -158,6 +169,10 @@ class PrinterConfig {
   /// zweite Gelegenheit.
   final DateTime? idQueryMissedAt;
 
+  /// Name der Druckerwarteschlange, so wie das System ihn meldet (ab 1.6.0).
+  /// Nur bei [PrinterKind.system] gesetzt; dann sind [host] leer und [port] 0.
+  final String? queue;
+
   /// Felder, die diese Fassung nicht kennt (aus einer neueren Fassung); sie
   /// überleben das Schreiben unverändert.
   final Map<String, Object?> extras;
@@ -181,6 +196,7 @@ class PrinterConfig {
     DateTime? statusCapableAt,
     DateTime? idQueryUnansweredAt,
     DateTime? idQueryMissedAt,
+    String? queue,
   }) {
     return PrinterConfig(
       id: id ?? this.id,
@@ -198,12 +214,15 @@ class PrinterConfig {
       statusCapableAt: statusCapableAt ?? this.statusCapableAt,
       idQueryUnansweredAt: idQueryUnansweredAt ?? this.idQueryUnansweredAt,
       idQueryMissedAt: idQueryMissedAt ?? this.idQueryMissedAt,
+      queue: queue ?? this.queue,
       extras: extras,
     );
   }
 
   /// Die Felder, die schon 1.4.2 an die Kasse gab – unverändert in Form und
-  /// Reihenfolge (`GET /v1/printers`, `PUT /v1/printers`, Status).
+  /// Reihenfolge (`GET /v1/printers`, `PUT /v1/printers`, Status). Ab 1.6.0
+  /// dahinter `queue`, nur bei einem Systemdrucker: jeder andere sieht aus wie
+  /// bisher.
   Map<String, Object?> toApiJson() => <String, Object?>{
     'id': id,
     'name': name,
@@ -211,6 +230,7 @@ class PrinterConfig {
     'host': host,
     'port': port,
     if (devid != null) 'devid': devid,
+    if (queue != null) 'queue': queue,
   };
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -247,16 +267,27 @@ class PrinterConfig {
     'statusCapableAt',
     'idQueryUnansweredAt',
     'idQueryMissedAt',
+    'queue',
   };
 
   static PrinterConfig fromJson(Map<String, Object?> json) {
-    final kind = PrinterKind.fromWireName(json['kind']);
+    var kind = PrinterKind.fromWireName(json['kind']);
+    final host = readString(json['host']) ?? '';
+    final queue = _warteschlange(json['queue']);
+    // Heilung nach einem Rückbau auf 1.5.0 oder älter: die alte Fassung las
+    // `system` als `tcp9100` mit leerem `host` und schrieb ihn so zurück,
+    // `queue` blieb als fremdes Feld erhalten. Ohne Adresse ist das kein
+    // Netzwerkdrucker – wieder ein Systemdrucker.
+    if (kind == PrinterKind.tcp9100 && host.trim().isEmpty && queue != null) {
+      kind = PrinterKind.system;
+    }
+    final system = kind == PrinterKind.system;
     return PrinterConfig(
       id: readString(json['id']) ?? '',
       name: readString(json['name']) ?? '',
       kind: kind,
-      host: readString(json['host']) ?? '',
-      port: readInt(json['port']) ?? kind.defaultPort,
+      host: system ? '' : host,
+      port: system ? 0 : readInt(json['port']) ?? kind.defaultPort,
       devid: readString(json['devid']),
       model: _kennungsText(json['model']),
       modelSource: KennungsQuelle.fromWireName(json['modelSource']),
@@ -267,12 +298,18 @@ class PrinterConfig {
       statusCapableAt: readDateTime(json['statusCapableAt'])?.toUtc(),
       idQueryUnansweredAt: readDateTime(json['idQueryUnansweredAt'])?.toUtc(),
       idQueryMissedAt: readDateTime(json['idQueryMissedAt'])?.toUtc(),
+      queue: system ? queue : null,
       extras: _unbekannte(json, _bekannteFelder),
     );
   }
 
+  /// Wo der Drucker hängt, für Log und Diagnose: die Warteschlange bei einem
+  /// Systemdrucker, sonst `host:port`.
+  String get ort =>
+      kind == PrinterKind.system ? 'Warteschlange „$queue“' : '$host:$port';
+
   @override
-  String toString() => 'PrinterConfig($id, ${kind.wireName}, $host:$port)';
+  String toString() => 'PrinterConfig($id, ${kind.wireName}, $ort)';
 }
 
 /// Ein konfiguriertes Zahlungsterminal (v1.1: `hobex`).
@@ -792,6 +829,24 @@ final RegExp _uuid = RegExp(
 
 /// Ob [value] eine brauchbare Installationskennung ist.
 bool isInstallationId(String value) => _uuid.hasMatch(value);
+
+/// Längster Name einer Druckerwarteschlange (Windows erlaubt bis 256 Zeichen
+/// samt Servername).
+const int warteschlangeMaxLength = 256;
+
+/// Ein brauchbarer Warteschlangenname: getrimmt, 1 bis
+/// [warteschlangeMaxLength] Zeichen, keine Steuerzeichen (Leerzeichen sind
+/// erlaubt, Windows-Druckernamen haben oft welche); sonst `null`.
+String? warteschlangenName(Object? value) => _warteschlange(value);
+
+String? _warteschlange(Object? value) {
+  final text = readString(value)?.trim();
+  if (text == null || text.isEmpty || text.length > warteschlangeMaxLength) {
+    return null;
+  }
+  if (text.codeUnits.any((c) => c < 0x20 || c == 0x7f)) return null;
+  return text;
+}
 
 /// Längste Kennungsangabe (Modell, Seriennummer), die gespeichert wird. Längeres
 /// ist keine ordentliche Antwort eines Geräts.

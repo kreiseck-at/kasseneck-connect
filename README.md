@@ -296,7 +296,8 @@ WebSocket-Upgrade).
 | POST | `/v1/pair/request` | Kopplung anstoßen: neuer Code, Kopplungsseite geht lokal im Browser auf → `{ok}` (nie der Code) |
 | DELETE | `/v1/pair` | den mitgeschickten Token zurückziehen |
 | GET | `/v1/printers` | konfigurierte Drucker samt Zustand (`?probe=0` fragt die Geräte nicht an; ab 1.5.0 bekommt ein bewiesenes Modell, mit dem Connect in den letzten 10 s erfolgreich verbunden war, keine weitere Verbindung) |
-| PUT | `/v1/printers` | anlegen — `{name, kind, host, port?, devid?}`, die ID vergibt der Agent |
+| PUT | `/v1/printers` | anlegen — `{name, kind, host, port?, devid?}`, ab 1.6.0 auch `{name, kind: "system", queue}` (Fähigkeit `system_printers`), die ID vergibt der Agent |
+| GET | `/v1/printers/system` | ab 1.6.0, nur Windows: die Drucker des PCs für `kind: "system"` (siehe „Drucker am PC“) |
 | PUT | `/v1/printers/neu` | dasselbe für Kassen, die im Pfad eine ID brauchen |
 | PUT | `/v1/printers/{id}` | anlegen oder ändern |
 | DELETE | `/v1/printers/{id}` | entfernen |
@@ -411,7 +412,8 @@ schnelle Benachrichtigung obendrauf.
 | `print_in_progress` | derselbe Auftrag läuft gerade noch |
 | `paper_out` | ab 1.5.0: Papierende vor dem Druck gemeldet – **kein Byte gesendet**, derselbe Auftrag geht nach dem Einlegen |
 | `cover_open` | ab 1.5.0: Deckel offen vor dem Druck – kein Byte gesendet |
-| `printer_not_ready` | ab 1.5.0: der Drucker meldet selbst (Antwort auf `DLE EOT`), dass er nicht bereit ist – kein Byte gesendet. Schweigen ergibt ihn nie (siehe `readinessHint`) |
+| `printer_not_ready` | ab 1.5.0: der Drucker meldet selbst (Antwort auf `DLE EOT`), dass er nicht bereit ist – kein Byte gesendet. Schweigen ergibt ihn nie (siehe `readinessHint`). Ab 1.6.0 auch: in der Windows-Warteschlange warten noch Aufträge |
+| `raw_unsupported` | ab 1.6.0: der Windows-Treiber nimmt keine Bon-Daten an (v4-/XPS-Treiber) – kein Byte gesendet |
 | `device_not_found` | ab 1.5.0: `locate` ohne eindeutigen Treffer |
 | `update_device_busy` | ab 1.5.0: ein Druck oder eine Zahlung läuft – danach aktualisieren (HTTP 409) |
 | `restart_busy` | ab 1.5.0: ein Druck oder eine Zahlung läuft (HTTP 409) – auch mit abgeschaltetem `busy_lock` |
@@ -603,6 +605,7 @@ der Versionsnummer:
 | `busy_lock` | Update-, Neustart- und Schlafsperre, `betrieb.lock`, `terminal_busy` |
 | `diagnosis` | `GET /v1/diagnosis` |
 | `restart` | `POST /v1/restart` (nur macOS und Linux mit eingerichtetem Autostart, und nur, wenn launchd bzw. systemd Connect gestartet hat: `XPC_SERVICE_NAME` ist das Label bzw. `SYSTEMD_EXEC_PID` die eigene Prozessnummer) |
+| `system_printers` | ab 1.6.0, nur Windows: Drucker am PC (`kind: "system"`, `GET /v1/printers/system`) |
 
 Neue Felder stehen nur da, wenn sie etwas sagen: ein Drucker, über den nichts
 bekannt ist, sieht in `GET /v1/printers` aus wie in 1.4.2.
@@ -814,6 +817,7 @@ zeigen, was abgeschaltet ist.
 | `print_order` | das Warten auf das Ende der Druckverbindung (Reihenfolge) |
 | `sleep_lock` | die Schlafsperre |
 | `busy_lock` | Update- und Neustart-Sperre, `betrieb.lock`, `terminal_busy` |
+| `system_printers` | ab 1.6.0: Drucker am PC – die Liste antwortet 404, ein eingerichteter Systemdrucker meldet `printer_offline` („USB-Druck ist in Kasseneck Connect abgeschaltet.“) |
 
 **Installationskennung.** Beim ersten Start entsteht `installationId` (UUID v4)
 und ändert sich nie; `GET /v1/status` nennt sie auch ohne Token. Zwei
@@ -823,6 +827,56 @@ Datei, die 1.4.2 nie anfasst: schreibt eine ältere Version die `config.json`
 ohne sie, kommt sie beim nächsten Start von dort zurück. Lässt sie sich weder
 lesen noch speichern, startet Connect trotzdem – mit einer Kennung nur für
 diesen Lauf.
+
+## Drucker am PC (USB, ab 1.6.0, Windows)
+
+Ein USB-Bondrucker hängt nicht im Netz; Connect druckt ihn über die
+Windows-Druckerwarteschlange (`kind: "system"`, Fähigkeit `system_printers`).
+
+**Treiber.** Zuerst den Windows-Treiber des Herstellers installieren (Epson
+APD, Star, POS-80 …). Gibt es keinen, geht „Generic / Text Only“: Einstellungen
+→ Bluetooth und Geräte → Drucker und Scanner → Gerät hinzufügen → „Der
+gewünschte Drucker ist nicht aufgeführt“ → lokaler Drucker → Anschluss
+`USB001` (bzw. der des Druckers) → Hersteller „Generic“, Drucker „Generic /
+Text Only“. Ein v4-/XPS-Treiber nimmt keine Bon-Daten an (`raw:
+"unsupported"`, Fehler `raw_unsupported`).
+
+**Liste.** `GET /v1/printers/system` nennt die Drucker des PCs ohne PDF, XPS,
+OneNote, Fax und Datei-Anschlüsse:
+
+```json
+{ "ok": true, "printers": [
+  { "queue": "POS-80C", "name": "POS-80C", "port": "USB001",
+    "driver": "POS-80C", "default": false, "likelyReceipt": true,
+    "raw": "ok", "state": "online", "configuredId": null } ] }
+```
+
+`likelyReceipt`: USB-Anschluss und Name oder Treiber nach Bondrucker (POS,
+Receipt, Thermal, TM-, TSP, 80mm …) – nur Reihenfolge und Gruppe, nie ein
+Ausschluss. `configuredId`: schon in Connect eingerichtet. Angelegt wird mit
+`PUT /v1/printers` und `{name, kind: "system", queue}`; dieselbe Warteschlange
+(Groß/Klein egal) bleibt ein Drucker.
+
+**Druck.** RAW über `winspool.drv`, Dokumentname „Kasseneck Bon“ (nie
+Beleginhalt). Vor dem ersten Byte: fehlt die Warteschlange, ist sie angehalten
+oder offline, meldet sie Papier leer oder Deckel offen, oder warten dort noch
+Aufträge, geht kein Byte hinaus. Danach beobachtet Connect den Auftrag bis
+1,5 s vor dem Zeitlimit. Bei Fehlerstatus oder Zeit um löscht Connect ihn aus
+der Warteschlange – sonst druckte Windows ihn nach dem Einschalten, und mit dem
+Nachdruck der Kasse käme der Bon doppelt. `mayHavePrinted: false` nur, wenn er
+gelöscht ist und nie gedruckt hat. Connect versucht es kein zweites Mal; die
+Kasse darf nach einem Fehler ohne `mayHavePrinted` nachdrucken.
+
+**Was entfällt.** Kennung, Wiederfinden, Papier und Deckel über `DLE EOT`, das
+Warten auf das Ende der Verbindung. Der Statustakt fragt nur den Zustand der
+Warteschlange (`online`/`offline`).
+
+**Downgrade.** 1.5.0 kennt `system` nicht: sie liest den Drucker als `tcp9100`
+ohne Adresse (er druckt dort nicht) und behält `queue`. 1.6.0 heilt ihn danach.
+
+**Fehlersuche.** `doctor` und `GET /v1/diagnosis` zeigen die Drucker am PC mit
+Anschluss, Treiber, RAW-Eignung und Zahl der Aufträge in der Warteschlange; das
+Log je Druck die Status-Bits des Auftrags.
 
 ## Aktualisieren
 

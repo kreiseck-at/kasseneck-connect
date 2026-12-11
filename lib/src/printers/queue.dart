@@ -15,6 +15,7 @@ import 'lage.dart'
         verbindungsEndeFrist,
         zweiterVersuchPause;
 import 'registry.dart';
+import 'system_drucker.dart' show WiederholtSelbst;
 import 'vorpruefung.dart';
 import 'wiederfinden.dart';
 
@@ -44,6 +45,8 @@ const Duration defaultAttemptGrace = Duration(seconds: 2);
 /// * **Ein Wiederholversuch, aber nur wenn sicher nichts hinausging** —
 ///   `PrinterFailure.mayHavePrinted` entscheidet. Ein `refused` ist die
 ///   Antwort des Geräts („kein Papier"), die beim zweiten Mal genauso ausfiele.
+///   Ein Systemdrucker ([WiederholtSelbst]) bekommt nie einen zweiten Versuch:
+///   die Windows-Warteschlange hält und wiederholt selbst.
 /// * **Reihenfolge je Drucker** — der nächste Auftrag (und jede Abfrage über
 ///   [exclusive]) beginnt erst, wenn der vorige ganz durch ist, samt
 ///   Wiederholung. Bei einem bewiesenen Modell heißt das auch: bis der
@@ -436,6 +439,14 @@ class PrintQueue {
           'attempts': versuch,
         });
         return const PrintResult.success();
+      }
+      // Ein Systemdrucker (Windows-Warteschlange) hält und wiederholt selbst:
+      // kein zweiter Versuch – weder nach einer Ablehnung noch in der
+      // Freigabe-Schleife, die nach einer eben gelungenen Zustandsabfrage
+      // greift –, keine Suche. Ein Nachdruck aus der Kasse nach einem Fehler
+      // ohne `mayHavePrinted` bleibt erlaubt.
+      if (driver is WiederholtSelbst) {
+        return _fail(printerId, jobId, fehler, versuch);
       }
       final nichtsGesendet =
           fehler.code == errorPrinterOffline && !fehler.mayHavePrinted;

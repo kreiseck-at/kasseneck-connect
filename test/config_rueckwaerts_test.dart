@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'fixtures/config_model_1_4_2.dart' as alt;
+import 'fixtures/config_model_1_5_0.dart' as alt150;
 
 /// Eine `config.json`, wie Connect 1.4.2 sie schreibt (erfundene Werte).
 const String _config142 = '''
@@ -111,6 +112,77 @@ void main() {
       expect(gelesen.terminal?.host, '192.168.0.60');
       expect(gelesen.terminal?.tid, '12345678');
       expect(gelesen.port, 27182);
+    });
+  });
+
+  group('Systemdrucker (1.6.0) und Downgrade auf 1.5.0', () {
+    test('1.5.0 liest ihn als tcp9100 ohne Adresse, behält queue; 1.6.0 heilt '
+        'ihn danach zu system', () async {
+      File(p.join(temp.path, 'config.json')).writeAsStringSync(_config142);
+      await store.mutate(
+        (c) => c.copyWith(
+          printers: <PrinterConfig>[
+            ...c.printers,
+            PrinterConfig(
+              id: 'p_usb00001',
+              name: 'Kasse vorne',
+              kind: PrinterKind.system,
+              host: '',
+              port: 0,
+              queue: 'POS-80C',
+            ),
+          ],
+          disabledFeatures: <String>['system_printers'],
+        ),
+      );
+      final datei = File(p.join(temp.path, 'config.json'));
+
+      // 1.5.0 lädt und schreibt zurück (wie bei jeder eigenen Änderung).
+      final alt = alt150.AgentConfig.fromJson(
+        alt150.readMap(jsonDecode(datei.readAsStringSync()))!,
+      );
+      final altUsb = alt.printers.firstWhere((d) => d.id == 'p_usb00001');
+      expect(altUsb.kind, alt150.PrinterKind.tcp9100);
+      expect(altUsb.host, '');
+      expect(alt.printers.first.host, '192.168.0.50');
+      datei.writeAsStringSync(jsonEncode(alt.toJson()));
+
+      // Zurück auf 1.6.0: geheilt, die Netzwerkdrucker unberührt.
+      final neu = await store.load();
+      final usb = neu.printers.firstWhere((d) => d.id == 'p_usb00001');
+      expect(usb.kind, PrinterKind.system);
+      expect(usb.queue, 'POS-80C');
+      expect(usb.host, '');
+      expect(usb.port, 0);
+      final netz = neu.printers.firstWhere((d) => d.id == 'p_ab12cd34');
+      expect(netz.kind, PrinterKind.tcp9100);
+      expect(netz.queue, isNull);
+      expect(neu.aktiv(Neuerung.systemDrucker), isFalse);
+    });
+
+    test('1.4.2 lädt eine config.json mit Systemdrucker', () async {
+      File(p.join(temp.path, 'config.json')).writeAsStringSync(_config142);
+      await store.mutate(
+        (c) => c.copyWith(
+          printers: <PrinterConfig>[
+            ...c.printers,
+            PrinterConfig(
+              id: 'p_usb00001',
+              name: 'Kasse vorne',
+              kind: PrinterKind.system,
+              host: '',
+              port: 0,
+              queue: 'POS-80C',
+            ),
+          ],
+        ),
+      );
+      final roh = jsonDecode(
+        File(p.join(temp.path, 'config.json')).readAsStringSync(),
+      );
+      final gelesen = alt.AgentConfig.fromJson(alt.readMap(roh)!);
+      expect(gelesen.tokenHashes, <String>['aa11', 'bb22']);
+      expect(gelesen.printers.first.host, '192.168.0.50');
     });
   });
 

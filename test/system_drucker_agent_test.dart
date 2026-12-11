@@ -108,15 +108,30 @@ void main() {
       );
     });
 
-    test(
-      'unter Windows ohne Spooler (Bibliothek fehlt): nicht da',
-      () async {
-        await starten(mitSpooler: false);
-        // Außerhalb von Windows und macOS liefert standardSpooler() nichts.
-        expect(await features(), isNot(contains('system_printers')));
-      },
-      testOn: '!windows && !mac-os',
-    );
+    test('ohne vorgegebenen Spooler nie da, auch unter Windows und macOS: '
+        'den echten gibt nur der Programmstart vor, kein Test fragt die '
+        'echte Druckerwarteschlange', () async {
+      for (final os in ['windows', 'macos']) {
+        await starten(betriebssystem: os, mitSpooler: false);
+        expect(
+          await features(),
+          isNot(contains('system_printers')),
+          reason: os,
+        );
+        final diagnose = await anAgent(
+          agent.port,
+          'GET',
+          '/v1/diagnosis',
+          token: token,
+        );
+        expect(diagnose.ok, isTrue, reason: diagnose.text);
+        expect(diagnose.json, isNot(contains('systemPrinters')), reason: os);
+        await agent.stop();
+      }
+      // Für tearDown ein laufender Agent.
+      await starten(mitSpooler: false);
+      expect(PrinterRegistry(store: store).spooler, isNull);
+    });
 
     test('unter macOS mit Spooler da, abschaltbar', () async {
       await starten(betriebssystem: 'macos');
@@ -359,6 +374,28 @@ void main() {
         containsPair('message', SystemTexte.macos.angehalten),
       );
       expect(aufrufe, isNot(contains('sende Kasseneck Bon')));
+    });
+
+    test('am Mac gemeldetes offline (offline-report): die Liste sagt offline, '
+        'gedruckt wird trotzdem – ein Druck hebt die Meldung auf', () async {
+      await starten(
+        betriebssystem: 'macos',
+        skript: const SpoolerSkript(offlineGemeldet: true),
+      );
+      final id = await systemDrucker();
+      final liste = await anAgent(
+        agent.port,
+        'GET',
+        '/v1/printers',
+        token: token,
+      );
+      final eintrag = (liste.json['printers']! as List<Object?>)
+          .cast<Map<String, Object?>>()
+          .singleWhere((d) => d['id'] == id);
+      expect(eintrag['state'], 'offline');
+      final antwort = await drucke(id, 'bon-5');
+      expect(antwort.ok, isTrue, reason: antwort.text);
+      expect(aufrufe, contains('sende Kasseneck Bon'));
     });
 
     test('Drucker in Windows offline: kein Byte, wiederholbar', () async {

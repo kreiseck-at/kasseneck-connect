@@ -12,6 +12,7 @@ import 'config/store.dart';
 import 'diagnose.dart' show systemDruckerFuerDiagnose;
 import 'log/logger.dart';
 import 'printers/registry.dart';
+import 'printers/system_drucker.dart' show standardSpooler;
 import 'process_runner.dart';
 import 'tls/certificates.dart';
 import 'tls/trust.dart';
@@ -193,6 +194,8 @@ Future<DoctorReport> collectDoctorReport({
       () => PrinterRegistry(
         store: store,
         log: AgentLog(paths.logDirectory, minimumLevel: LogLevel.error),
+        // Wie unten: ein vorgegebenes Betriebssystem kommt nur aus Tests.
+        spooler: operatingSystem == null ? standardSpooler() : null,
       ).summaries(probe: true);
 
   final os = operatingSystem ?? Platform.operatingSystem;
@@ -206,6 +209,7 @@ Future<DoctorReport> collectDoctorReport({
         final registry = PrinterRegistry(
           store: store,
           log: AgentLog(paths.logDirectory, minimumLevel: LogLevel.error),
+          spooler: standardSpooler(),
         );
         if (registry.spooler == null) return null;
         return systemDruckerFuerDiagnose(registry);

@@ -1,6 +1,7 @@
 @TestOn('mac-os')
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -136,4 +137,37 @@ void main() {
     skip: ohne,
     timeout: const Timeout(Duration(minutes: 1)),
   );
+
+  // Agent und Registry haben keinen Spooler von selbst (Tests fragen nie die
+  // echte Warteschlange); den echten gibt allein der Programmstart vor. Dieser
+  // Test hält fest, dass `run` ihn am Mac auch wirklich vorgibt. Er fragt
+  // CUPS nicht ab: die Fähigkeit hängt nur am vorhandenen Spooler.
+  test('run ohne Nahtstelle gibt dem Agenten den Spooler des Mac', () async {
+    final ordner = Directory.systemTemp.createTempSync('connect-cups-run-');
+    addTearDown(() => ordner.deleteSync(recursive: true));
+    final out = StringBuffer();
+    final ende = Completer<void>();
+    final lauf = runCli(
+      <String>['run'],
+      out: out,
+      err: StringBuffer(),
+      paths: ConfigPaths(ordner),
+      awaitShutdown: () => ende.future,
+      preferredPort: 0,
+      openBrowser: false,
+      environment: const <String, String>{},
+      runProcess: FakeProcessRunner().runner,
+    );
+    final adresse = RegExp(r'http://127\.0\.0\.1:(\d+)');
+    await warteBis(
+      () async => adresse.hasMatch('$out'),
+      frist: const Duration(seconds: 20),
+      grund: 'Adresse des Agenten',
+    );
+    final port = int.parse(adresse.firstMatch('$out')!.group(1)!);
+    final status = await anAgent(port, 'GET', '/v1/status');
+    expect(status.json['features'], contains('system_printers'));
+    ende.complete();
+    expect(await lauf, 0);
+  });
 }

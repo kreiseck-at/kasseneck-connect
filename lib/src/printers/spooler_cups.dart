@@ -17,8 +17,9 @@
 ///   (gesehen: ausgesteckte USB-Drucker stehen im Leerlauf auf
 ///   `offline-report`). Sperrte die Vorprüfung darauf, liefe nie wieder ein
 ///   Auftrag, der sie aufhebt. Darum sperrt nur, was der Scheduler selbst
-///   entscheidet (angehalten, nimmt keine Aufträge); `offline-report` zeigt
-///   die Kasse als `offline`, gedruckt wird trotzdem.
+///   entscheidet (angehalten, nimmt keine Aufträge). `offline-report` zeigt
+///   die Kasse nur als `offline`, solange ein Auftrag läuft (dann ist die
+///   Meldung frisch); gedruckt wird trotzdem.
 /// * **Ein Auftrag verschwindet nicht.** CUPS führt erledigte, abgebrochene
 ///   und gelöschte Aufträge weiter (`completed`, `canceled`, `aborted`). Ein
 ///   Auftrag, den CUPS nicht (mehr) kennt, gilt deshalb nicht als gedruckt
@@ -110,7 +111,11 @@ String cupsGrund(String grund) {
 /// Sperren ([status]) nur, was der Scheduler selbst entscheidet: angehalten
 /// (`printer-state` 5, Grund `paused`) oder nimmt keine Aufträge. Was das
 /// Gerät meldete, kann veraltet sein (siehe oben): `offline-report` und
-/// `shutdown` werden [offlineGemeldet], der Rest steht nur im Rohwert.
+/// `shutdown` werden [offlineGemeldet], aber nur, während ein Auftrag läuft
+/// (`printer-state` 4). Im Leerlauf stammen sie von einem früheren Auftrag:
+/// Nach dem Wiedereinstecken stünde der Drucker sonst bis zum nächsten Bon
+/// auf `offline`, und keine Abfrage könnte das aufheben. Der Rest steht nur
+/// im Rohwert.
 ({int status, bool offlineGemeldet}) cupsDruckerBits({
   required int zustand,
   required List<String> gruende,
@@ -126,7 +131,7 @@ String cupsGrund(String grund) {
       case 'paused':
         status |= printerStatusPaused;
       case 'offline' || 'shutdown':
-        offline = true;
+        offline = zustand == cupsDruckerDruckt;
     }
   }
   return (status: status, offlineGemeldet: offline);

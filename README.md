@@ -885,7 +885,8 @@ ohne Adresse (er druckt dort nicht) und behält `queue`. 1.6.0 heilt ihn danach.
 **Am Mac (CUPS).** CUPS kennt keine Status-Bits; Connect übersetzt: angehalten
 oder „nimmt keine Aufträge“ sperrt wie unter Windows. Ein vom Gerät gemeldetes
 `offline` (`offline-report`) sperrt nicht – CUPS lässt es nach dem Ausstecken
-stehen, bis der nächste Auftrag läuft –, die Kasse sieht aber `offline`. Ist
+stehen, bis der nächste Auftrag läuft. Die Kasse sieht `offline` nur, solange
+ein Auftrag läuft; im Leerlauf ist die Meldung von einem früheren Auftrag. Ist
 der Drucker nicht erreichbar, meldet CUPS den Auftrag trotzdem als laufend;
 Connect löscht ihn nach dem Zeitlimit und meldet `mayHavePrinted: true`. Die
 Liste zeigt den Anzeigenamen des Mac und als Anschluss nur die Art (`USB`,

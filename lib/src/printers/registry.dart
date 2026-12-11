@@ -47,12 +47,11 @@ class PrinterRegistry {
     SocketConnector? verbinden,
     HttpVerbinder? eposVerbinden,
     this.bewieseneModelle = bewiesen.bewieseneModelle,
-    SpoolerFabrik? spooler,
+    this.spooler,
     Laeufer? spoolerLauf,
     this.systemTexte = SystemTexte.windows,
   }) : _verbinden = verbinden,
        _eposVerbinden = eposVerbinden,
-       spooler = spooler ?? standardSpooler(),
        _spoolerLauf = spoolerLauf,
        _log = log,
        _events = events,
@@ -77,9 +76,9 @@ class PrinterRegistry {
   /// Zeitlimit einer Zustandsabfrage.
   final Duration probeTimeout;
 
-  /// Der Spooler des Systems für Systemdrucker (`kind: system`); `null`, wo
-  /// es keinen gibt (alles außer Windows und macOS). Tests geben eine
-  /// Attrappe vor.
+  /// Der Spooler des Systems für Systemdrucker (`kind: system`); `null`
+  /// ohne Angabe. Den echten (`standardSpooler`) geben nur Programmstart und
+  /// `doctor` vor, Tests eine Attrappe.
   final SpoolerFabrik? spooler;
 
   /// Die Sätze der Systemdrucker an die Kasse (nach dem Betriebssystem des

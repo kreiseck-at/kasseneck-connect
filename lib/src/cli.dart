@@ -82,7 +82,7 @@ ArgParser buildArgParser() {
 /// Browser, Autostart-Weg, die beiden Abfragen der Diagnose, Betriebssystem,
 /// Umgebung (`HOME`) und der Programmstart für `openssl`/`security` (Runner,
 /// dazu der Starter für Aufrufe mit Zeitgrenze) und die Druckerwarteschlange
-/// für `drucker-messen` ([spooler], [messUhr]). Ohne sie
+/// für `drucker-messen` und `run` ([spooler], [messUhr]). Ohne sie
 /// entscheidet das laufende System — kein Test startet ein echtes
 /// `launchctl`, keiner fragt echte Drucker oder den echten Schlüsselbund.
 Future<int> runCli(
@@ -159,6 +159,10 @@ Future<int> runCli(
         https: os == 'macos',
         runProcess: run,
         startProcess: start,
+        // Wie bei `doctor`: ein vorgegebenes Betriebssystem kommt nur aus
+        // Tests, die fragen nie die echte Druckerwarteschlange.
+        spooler:
+            spooler ?? (operatingSystem == null ? standardSpooler() : null),
         neustartMoeglich: () => neustartMoeglich(
           os,
           autostart ?? autostartForPlatform(paths: resolvedPaths),
@@ -416,6 +420,7 @@ Future<int> _runAgent(
   required ProcessRunner runProcess,
   required ProcessStarter startProcess,
   required Future<bool> Function() neustartMoeglich,
+  required SpoolerFabrik? spooler,
 }) {
   final log = AgentLog(paths.logDirectory);
   final done = Completer<int>();
@@ -436,6 +441,7 @@ Future<int> _runAgent(
           runProcess: runProcess,
           startProcess: startProcess,
           neustartMoeglich: neustartMoeglich,
+          spooler: spooler,
         );
       } on Object catch (e) {
         // Der Ablauf selbst ist gescheitert — das beendet den Befehl.
@@ -468,6 +474,7 @@ Future<int> _serveAgent(
   required ProcessRunner runProcess,
   required ProcessStarter startProcess,
   required Future<bool> Function() neustartMoeglich,
+  required SpoolerFabrik? spooler,
 }) async {
   // launchd hängt Ausgabe und Fehler unbegrenzt an; beim Start kürzen.
   kuerzeLaunchdLogs(paths.logDirectory, log: log);
@@ -487,6 +494,7 @@ Future<int> _serveAgent(
     preferredHttpsPort: config.httpsPort,
     runProcess: runProcess,
     startProcess: startProcess,
+    spooler: spooler,
     // Neustart auf Zuruf: der Agent hält an, der Prozess endet, der
     // Autostart startet ihn neu.
     neustart: await neustartMoeglich()

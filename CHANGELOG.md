@@ -35,8 +35,9 @@ Warteschlange, damit ihn das System nicht nach dem Einschalten druckt.
   werden in dieselben Bits übersetzt; die Liste zeigt den Anzeigenamen des
   Mac, als Anschluss nur die Art (`USB`, `socket` …), nie Adresse oder
   Seriennummer. Ein vom Gerät gemeldetes `offline` sperrt nicht (CUPS lässt es
-  nach dem Ausstecken stehen, bis der nächste Auftrag läuft), die Kasse sieht
-  aber `offline`. Ein Auftrag, den CUPS nicht mehr kennt, gilt als unklar, nie
+  nach dem Ausstecken stehen, bis der nächste Auftrag läuft); die Kasse sieht
+  `offline` nur, solange ein Auftrag läuft, denn im Leerlauf ist die Meldung
+  von einem früheren Auftrag. Ein Auftrag, den CUPS nicht mehr kennt, gilt als unklar, nie
   als gedruckt. Ist der Drucker nicht erreichbar, meldet CUPS den Auftrag
   trotzdem als laufend: dann `mayHavePrinted: true`, bis die Messung am Gerät
   Genaueres zeigt. Die Sätze nennen den Mac und „Drucker & Scanner“ statt

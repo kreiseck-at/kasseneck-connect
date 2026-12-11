@@ -41,7 +41,7 @@ import 'printers/queue.dart';
 import 'printers/registry.dart';
 import 'printers/spooler.dart' show SpoolerFabrik;
 import 'printers/statustakt.dart';
-import 'printers/system_drucker.dart' show SystemTexte, standardSpooler;
+import 'printers/system_drucker.dart' show SystemTexte;
 import 'printers/tcp9100.dart' show SocketConnector;
 import 'printers/vorpruefung.dart';
 import 'printers/wiederfinden.dart';
@@ -119,7 +119,10 @@ class Agent {
     List<BewiesenesModell> bewieseneModelle = bewiesen.bewieseneModelle,
     SpoolerFabrik? spooler,
   }) : _clock = clock ?? DateTime.now,
-       _spooler = spooler ?? standardSpooler(),
+       // Den Spooler des Systems gibt nur der Programmstart vor (`run`):
+       // ohne Angabe gibt es keine Systemdrucker, und kein Test fragt die
+       // echte Druckerwarteschlange.
+       _spooler = spooler,
        _bewieseneModelle = bewieseneModelle,
        _neustart = neustart,
        _geraeteProbe = geraeteProbe ?? tcpReachable,

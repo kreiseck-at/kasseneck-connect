@@ -62,17 +62,36 @@ void main() {
       }
     });
 
-    test('offline-report und shutdown: nur gemeldet, kein Sperr-Bit (die '
-        'Meldung bleibt nach dem Ausstecken stehen)', () {
+    test('offline-report und shutdown während eines Auftrags: gemeldet, '
+        'kein Sperr-Bit', () {
       for (final g in ['offline-report', 'offline', 'shutdown']) {
         final b = cupsDruckerBits(
-          zustand: cupsDruckerBereit,
+          zustand: cupsDruckerDruckt,
           gruende: <String>[g],
           nimmtAuftraege: true,
         );
         expect(b.offlineGemeldet, isTrue, reason: g);
         expect(b.status, 0, reason: g);
       }
+    });
+
+    test('offline-report im Leerlauf ist von einem früheren Auftrag: nicht '
+        'gemeldet (sonst stünde der Drucker nach dem Wiedereinstecken bis zum '
+        'nächsten Bon auf offline, und „Nochmal prüfen“ hülfe nicht)', () {
+      for (final g in ['offline-report', 'offline', 'shutdown']) {
+        final b = cupsDruckerBits(
+          zustand: cupsDruckerBereit,
+          gruende: <String>[g],
+          nimmtAuftraege: true,
+        );
+        expect(b.offlineGemeldet, isFalse, reason: g);
+        expect(b.status, 0, reason: g);
+      }
+      expect(
+        cupsDruckerRoh(3, const <String>['offline-report'], true),
+        'printer-state 3, reasons offline-report',
+        reason: 'im Rohwert für Log und Messung bleibt sie sichtbar',
+      );
     });
 
     test('Papier, Deckel, Fehler des Geräts: sperren nicht (ebenso '

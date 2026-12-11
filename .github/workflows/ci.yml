@@ -78,6 +78,61 @@ jobs:
       - name: Spooler-Tests
         run: dart test test/windows_spooler_test.dart test/system_drucker_test.dart --reporter expanded
 
+  macos-cups:
+    name: macOS-CUPS
+    # Drucker am Mac (kind: system) gegen das echte CUPS: Liste, alle 256
+    # Bytewerte ohne und mit Treiber, zwei Bons hintereinander, angehaltene
+    # Warteschlange, Löschen; ein hängender Auftrag wird gelöscht und kommt
+    # auch dann nicht nach, wenn der „Drucker“ danach erreichbar ist
+    # (Gegenprobe ohne Löschen: er käme). Kein Gerät nötig: die
+    # Warteschlangen gehen an socket://127.0.0.1, den Empfänger stellt der
+    # Test.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.12.1
+
+      - name: Abhängigkeiten holen
+        run: dart pub get
+
+      - name: Test-Warteschlangen einrichten
+        run: |
+          lpinfo -m 2>/dev/null | grep -E 'sample.drv/(generic|generpcl)' || true
+          einrichten() {
+            lpadmin -p "$1" -E -v "socket://127.0.0.1:$2" -m "$3" 2>&1 \
+              || sudo lpadmin -p "$1" -E -v "socket://127.0.0.1:$2" -m "$3"
+          }
+          if einrichten Kasseneck_Test_Roh 19100 drv:///sample.drv/generic.ppd \
+            && einrichten Kasseneck_Test_Haengt 19101 drv:///sample.drv/generic.ppd \
+            && einrichten Kasseneck_Test_Treiber 19102 drv:///sample.drv/generpcl.ppd; then
+            {
+              echo 'KASSENECK_CUPS_DRUCKER=Kasseneck_Test_Roh'
+              echo 'KASSENECK_CUPS_PORT=19100'
+              echo 'KASSENECK_CUPS_HAENGT=Kasseneck_Test_Haengt'
+              echo 'KASSENECK_CUPS_HAENGT_PORT=19101'
+              echo 'KASSENECK_CUPS_TREIBER=Kasseneck_Test_Treiber'
+              echo 'KASSENECK_CUPS_TREIBER_PORT=19102'
+            } >> "$GITHUB_ENV"
+          else
+            # Ohne Warteschlangen überspringen die Tests mit Grund (sichtbar).
+            echo "::warning::Test-Warteschlangen nicht einrichtbar"
+          fi
+          lpstat -p || true
+
+      - name: CUPS-Tests
+        run: >-
+          dart test test/cups_spooler_test.dart test/spooler_cups_test.dart
+          test/system_drucker_test.dart test/drucker_messung_test.dart
+          --reporter expanded
+
+      - name: Messwerkzeug gegen CUPS
+        run: |
+          dart run bin/kasseneck_connect.dart drucker-messen
+          dart run bin/kasseneck_connect.dart drucker-messen \
+            --queue Kasseneck_Test_Haengt --sekunden 12 --takt 100 --testbon
+
   build:
     name: Binary ${{ matrix.label }}
     needs: test

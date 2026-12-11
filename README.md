@@ -208,6 +208,7 @@ kasseneck-connect <befehl>
 | `zertifikat-vertrauen` | der lokalen Zertifizierungsstelle für HTTPS vertrauen (nur Mac; macOS fragt einmal nach Kennwort oder Touch ID) |
 | `betrieb-abwarten` | warten, bis kein Druck und keine Zahlung läuft (höchstens 5 min; das postinstall eines Updates ruft ihn vor dem Neustart) |
 | `doctor` | Diagnose ausgeben (Version, Pfade, Ports, HTTPS, Bluetooth, Drucker, abgeschaltete Neuerungen, Fehler) |
+| `drucker-messen` | ab 1.6.0, Windows und macOS: ohne `--queue` die Drucker des Computers; mit `--queue <Name>` jede Änderung an Warteschlange und Aufträgen mitschreiben (`--sekunden` 120, `--takt` 200 ms, `--testbon`), auch nach `logs/drucker-messung-<Zeit>.txt` (siehe „Drucker am PC“) |
 | `version` | Version ausgeben |
 
 `run` läuft, bis SIGINT/SIGTERM kommt. Ist noch kein Gerät gekoppelt, erzeugt der
@@ -297,7 +298,7 @@ WebSocket-Upgrade).
 | DELETE | `/v1/pair` | den mitgeschickten Token zurückziehen |
 | GET | `/v1/printers` | konfigurierte Drucker samt Zustand (`?probe=0` fragt die Geräte nicht an; ab 1.5.0 bekommt ein bewiesenes Modell, mit dem Connect in den letzten 10 s erfolgreich verbunden war, keine weitere Verbindung) |
 | PUT | `/v1/printers` | anlegen — `{name, kind, host, port?, devid?}`, ab 1.6.0 auch `{name, kind: "system", queue}` (Fähigkeit `system_printers`), die ID vergibt der Agent |
-| GET | `/v1/printers/system` | ab 1.6.0, nur Windows: die Drucker des PCs für `kind: "system"` (siehe „Drucker am PC“) |
+| GET | `/v1/printers/system` | ab 1.6.0, Windows und macOS: die Drucker des Computers für `kind: "system"` (siehe „Drucker am PC“) |
 | PUT | `/v1/printers/neu` | dasselbe für Kassen, die im Pfad eine ID brauchen |
 | PUT | `/v1/printers/{id}` | anlegen oder ändern |
 | DELETE | `/v1/printers/{id}` | entfernen |
@@ -605,7 +606,7 @@ der Versionsnummer:
 | `busy_lock` | Update-, Neustart- und Schlafsperre, `betrieb.lock`, `terminal_busy` |
 | `diagnosis` | `GET /v1/diagnosis` |
 | `restart` | `POST /v1/restart` (nur macOS und Linux mit eingerichtetem Autostart, und nur, wenn launchd bzw. systemd Connect gestartet hat: `XPC_SERVICE_NAME` ist das Label bzw. `SYSTEMD_EXEC_PID` die eigene Prozessnummer) |
-| `system_printers` | ab 1.6.0, nur Windows: Drucker am PC (`kind: "system"`, `GET /v1/printers/system`) |
+| `system_printers` | ab 1.6.0, Windows und macOS: Drucker am PC (`kind: "system"`, `GET /v1/printers/system`) |
 
 Neue Felder stehen nur da, wenn sie etwas sagen: ein Drucker, über den nichts
 bekannt ist, sieht in `GET /v1/printers` aus wie in 1.4.2.
@@ -828,18 +829,25 @@ ohne sie, kommt sie beim nächsten Start von dort zurück. Lässt sie sich weder
 lesen noch speichern, startet Connect trotzdem – mit einer Kennung nur für
 diesen Lauf.
 
-## Drucker am PC (USB, ab 1.6.0, Windows)
+## Drucker am PC (USB, ab 1.6.0, Windows und macOS)
 
 Ein USB-Bondrucker hängt nicht im Netz; Connect druckt ihn über die
-Windows-Druckerwarteschlange (`kind: "system"`, Fähigkeit `system_printers`).
+Druckerwarteschlange des Systems (`kind: "system"`, Fähigkeit
+`system_printers`): unter Windows den Spooler, am Mac CUPS.
 
-**Treiber.** Zuerst den Windows-Treiber des Herstellers installieren (Epson
+**Treiber (Windows).** Zuerst den Windows-Treiber des Herstellers installieren (Epson
 APD, Star, POS-80 …). Gibt es keinen, geht „Generic / Text Only“: Einstellungen
 → Bluetooth und Geräte → Drucker und Scanner → Gerät hinzufügen → „Der
 gewünschte Drucker ist nicht aufgeführt“ → lokaler Drucker → Anschluss
 `USB001` (bzw. der des Druckers) → Hersteller „Generic“, Drucker „Generic /
 Text Only“. Ein v4-/XPS-Treiber nimmt keine Bon-Daten an (`raw:
 "unsupported"`, Fehler `raw_unsupported`).
+
+**Treiber (Mac).** Systemeinstellungen → Drucker & Scanner → Drucker
+hinzufügen; der USB-Drucker steht in der Liste. Mit dem Treiber des
+Herstellers oder „Generischer PostScript-Drucker“ – Connect schickt Rohdaten
+(`application/vnd.cups-raw`) an jedem Treiber vorbei, der Treiber zählt nur
+für den Namen in der Liste.
 
 **Liste.** `GET /v1/printers/system` nennt die Drucker des PCs ohne PDF, XPS,
 OneNote, Fax und Datei-Anschlüsse:
@@ -857,8 +865,8 @@ Ausschluss. `configuredId`: schon in Connect eingerichtet. Angelegt wird mit
 `PUT /v1/printers` und `{name, kind: "system", queue}`; dieselbe Warteschlange
 (Groß/Klein egal) bleibt ein Drucker.
 
-**Druck.** RAW über `winspool.drv`, Dokumentname „Kasseneck Bon“ (nie
-Beleginhalt). Vor dem ersten Byte: fehlt die Warteschlange, ist sie angehalten
+**Druck.** RAW über `winspool.drv` bzw. `libcups`, Dokumentname „Kasseneck
+Bon“ (nie Beleginhalt). Vor dem ersten Byte: fehlt die Warteschlange, ist sie angehalten
 oder offline, meldet sie Papier leer oder Deckel offen, oder warten dort noch
 Aufträge, geht kein Byte hinaus. Danach beobachtet Connect den Auftrag bis
 1,5 s vor dem Zeitlimit. Bei Fehlerstatus oder Zeit um löscht Connect ihn aus
@@ -873,6 +881,28 @@ Warteschlange (`online`/`offline`).
 
 **Downgrade.** 1.5.0 kennt `system` nicht: sie liest den Drucker als `tcp9100`
 ohne Adresse (er druckt dort nicht) und behält `queue`. 1.6.0 heilt ihn danach.
+
+**Am Mac (CUPS).** CUPS kennt keine Status-Bits; Connect übersetzt: angehalten
+oder „nimmt keine Aufträge“ sperrt wie unter Windows. Ein vom Gerät gemeldetes
+`offline` (`offline-report`) sperrt nicht – CUPS lässt es nach dem Ausstecken
+stehen, bis der nächste Auftrag läuft –, die Kasse sieht aber `offline`. Ist
+der Drucker nicht erreichbar, meldet CUPS den Auftrag trotzdem als laufend;
+Connect löscht ihn nach dem Zeitlimit und meldet `mayHavePrinted: true`. Die
+Liste zeigt den Anzeigenamen des Mac und als Anschluss nur die Art (`USB`,
+`socket` …), nie Adresse oder Seriennummer; ausgeblendet sind Fax, Klassen und
+nur im Netz entdeckte Drucker.
+
+**Eigener Bon noch im Löschen.** Hängt der Anschluss, bleibt ein gelöschter Bon
+eine Weile im Zustand DELETING. Der nächste Bon wartet dann
+(`printer_not_ready`) mit eigenem Satz: „Der letzte Bon wird in der
+Windows-Druckerwarteschlange noch abgebrochen …“.
+
+**Messen.** `kasseneck-connect drucker-messen` nennt die Drucker; mit
+`--queue <Name>` schreibt es jede Änderung mit (Bits mit Namen, am Mac die
+Rohwerte von CUPS), mit `--testbon` druckt es dabei einen kurzen Testbon auf
+demselben Weg wie die Kasse. Während der Messung Drucker ausstecken, Papier
+herausnehmen, Deckel öffnen; die Datei liegt danach unter
+`logs/drucker-messung-<Zeit>.txt`. Nie Beleginhalt, nur der Dokumentname.
 
 **Fehlersuche.** `doctor` und `GET /v1/diagnosis` zeigen die Drucker am PC mit
 Anschluss, Treiber, RAW-Eignung und Zahl der Aufträge in der Warteschlange; das

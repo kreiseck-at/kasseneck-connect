@@ -199,7 +199,10 @@ Future<DoctorReport> collectDoctorReport({
   final systemListe =
       systemDrucker ??
       () async {
-        if (os != 'windows') return null;
+        // Ein vorgegebenes Betriebssystem kommt nur aus Tests: die fragen
+        // nie die echte Warteschlange, nur über [systemDrucker].
+        if (operatingSystem != null) return null;
+        if (os != 'windows' && os != 'macos') return null;
         final registry = PrinterRegistry(
           store: store,
           log: AgentLog(paths.logDirectory, minimumLevel: LogLevel.error),
@@ -382,7 +385,10 @@ String formatDoctorReport(DoctorReport report) {
       ..writeln('Drucker am PC');
     if (liste.isEmpty) {
       buffer.writeln(
-        '  keine – ist der Windows-Treiber des Bondruckers installiert?',
+        report.operatingSystem == 'macos'
+            ? '  keine – ist der Bondrucker unter „Drucker & Scanner“ '
+                  'hinzugefügt?'
+            : '  keine – ist der Windows-Treiber des Bondruckers installiert?',
       );
     }
     for (final d in liste) {

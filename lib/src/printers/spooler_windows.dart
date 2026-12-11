@@ -594,7 +594,13 @@ class WindowsSpooler implements Spooler {
         final infos = puffer.cast<_JobInfo1>();
         return <SpoolerAuftrag>[
           for (var i = 0; i < anzahl.value; i++)
-            SpoolerAuftrag(infos[i].jobId, infos[i].status),
+            SpoolerAuftrag(
+              infos[i].jobId,
+              infos[i].status,
+              dokument: infos[i].pDocument == nullptr
+                  ? null
+                  : infos[i].pDocument.toDartString(),
+            ),
         ];
       } finally {
         calloc.free(puffer);

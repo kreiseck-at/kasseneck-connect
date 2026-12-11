@@ -346,7 +346,20 @@ void main() {
       );
     });
 
-    test('außerhalb von Windows kein Abschnitt', () async {
+    test('am Mac: Hinweis auf „Drucker & Scanner“', () async {
+      final bericht = await collectDoctorReport(
+        paths: ConfigPaths(temp),
+        probe: (int port) async => null,
+        printerStates: () async => <Map<String, Object?>>[],
+        operatingSystem: 'macos',
+        systemDrucker: () async => <Map<String, Object?>>[],
+      );
+      final text = formatDoctorReport(bericht);
+      expect(text, contains('unter „Drucker & Scanner“ hinzugefügt?'));
+      expect(text, isNot(contains('Windows')));
+    });
+
+    test('unter Linux kein Abschnitt', () async {
       final bericht = await collectDoctorReport(
         paths: ConfigPaths(temp),
         probe: (int port) async => null,

@@ -49,6 +49,7 @@ class PrinterRegistry {
     this.bewieseneModelle = bewiesen.bewieseneModelle,
     SpoolerFabrik? spooler,
     Laeufer? spoolerLauf,
+    this.systemTexte = SystemTexte.windows,
   }) : _verbinden = verbinden,
        _eposVerbinden = eposVerbinden,
        spooler = spooler ?? standardSpooler(),
@@ -77,9 +78,13 @@ class PrinterRegistry {
   final Duration probeTimeout;
 
   /// Der Spooler des Systems für Systemdrucker (`kind: system`); `null`, wo
-  /// es keinen gibt (Stufe 1: alles außer Windows). Tests geben eine
+  /// es keinen gibt (alles außer Windows und macOS). Tests geben eine
   /// Attrappe vor.
   final SpoolerFabrik? spooler;
+
+  /// Die Sätze der Systemdrucker an die Kasse (nach dem Betriebssystem des
+  /// Agenten).
+  final SystemTexte systemTexte;
 
   /// Wo die Spooler-Aufrufe laufen (Vorgabe: eigener Isolate).
   final Laeufer? _spoolerLauf;
@@ -327,6 +332,7 @@ class PrinterRegistry {
           aktiv: () async => (await store.load()).aktiv(Neuerung.systemDrucker),
           log: _log,
           lauf: _spoolerLauf,
+          texte: systemTexte,
         );
     }
   }

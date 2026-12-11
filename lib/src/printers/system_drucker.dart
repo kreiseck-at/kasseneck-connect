@@ -1,10 +1,10 @@
 /// Treiber für Drucker des Betriebssystems (`kind: system`, ab 1.6.0).
 ///
 /// Leitsatz wie überall in Connect: ein doppelter Bon ist schlimmer als ein
-/// fehlender. Windows hält einen Auftrag für einen ausgeschalteten Drucker
-/// fest und druckt ihn beim Einschalten. Bliebe er liegen, käme der Bon nach
-/// dem Nachdruck der Kasse ein zweites Mal. Darum löscht Connect jeden
-/// gescheiterten eigenen Auftrag aus der Windows-Warteschlange, und
+/// fehlender. Windows und CUPS halten einen Auftrag für einen ausgeschalteten
+/// Drucker fest und drucken ihn beim Einschalten. Bliebe er liegen, käme der
+/// Bon nach dem Nachdruck der Kasse ein zweites Mal. Darum löscht Connect
+/// jeden gescheiterten eigenen Auftrag aus der Warteschlange, und
 /// `mayHavePrinted: false` gibt es nur, wenn nachweislich nichts hinausging:
 /// gelöscht und nie `PRINTING` gesehen.
 library;
@@ -17,6 +17,7 @@ import 'dart:typed_data';
 import '../log/logger.dart';
 import 'driver.dart';
 import 'spooler.dart';
+import 'spooler_cups.dart';
 import 'spooler_windows.dart';
 
 /// So oft fragt Connect den Stand eines Auftrags ab.
@@ -64,8 +65,8 @@ const String warteschlangeAngehaltenMessage =
 
 /// Satz, wenn Connect auf diesem System keine Systemdrucker kennt.
 const String systemDruckerNurWindowsMessage =
-    'Drucker am PC gehen mit dieser Fassung von Kasseneck Connect nur unter '
-    'Windows.';
+    'Drucker am Computer gehen mit Kasseneck Connect nur unter Windows und '
+    'macOS.';
 
 /// Satz, wenn ein gelöschter Auftrag nie gedruckt hat.
 const String auftragGeloeschtMessage =
@@ -78,6 +79,90 @@ String wartendeAuftraegeMessage(int anzahl) => anzahl == 1
           'löschen oder den Drucker einschalten.'
     : 'In der Windows-Druckerwarteschlange warten noch $anzahl Aufträge. Bitte '
           'dort löschen oder den Drucker einschalten.';
+
+/// Satz, wenn nur der eigene, schon abgebrochene Bon noch in der
+/// Warteschlange steht (Windows hält ihn auf `DELETING`, solange der
+/// Anschluss hängt).
+const String eigenerImLoeschenMessage =
+    'Der letzte Bon wird in der Windows-Druckerwarteschlange noch '
+    'abgebrochen. Drucker einschalten oder kurz warten, dann erneut drucken.';
+
+/// Die Sätze an die Kasse je Betriebssystem. Windows sind die Konstanten
+/// oben (byte-gleich zur Spec); der Mac nennt seine Wege („Drucker &
+/// Scanner“ in den Systemeinstellungen). Sendbar: ein Enum.
+enum SystemTexte {
+  windows,
+  macos;
+
+  /// Die Sätze für [betriebssystem] (`Platform.operatingSystem`).
+  static SystemTexte fuer(String betriebssystem) =>
+      betriebssystem == 'macos' ? macos : windows;
+
+  /// Die Warteschlange fehlt.
+  String get fehlt => switch (this) {
+    windows => warteschlangeFehltMessage,
+    macos => 'Diesen Drucker gibt es am Mac nicht mehr – bitte neu wählen.',
+  };
+
+  /// Offline (Vorprüfung, Senden, gelöscht nach Offline).
+  String get offline => switch (this) {
+    windows => warteschlangeOfflineMessage,
+    macos =>
+      'Der Drucker ist am Mac offline oder angehalten. USB-Kabel und Strom '
+          'prüfen, dann in den Systemeinstellungen unter „Drucker & Scanner“ '
+          'die Warteschlange fortsetzen.',
+  };
+
+  /// Die Warteschlange ist angehalten.
+  String get angehalten => switch (this) {
+    windows => warteschlangeAngehaltenMessage,
+    macos =>
+      'Die Druckerwarteschlange dieses Druckers ist am Mac angehalten – '
+          'bitte in den Systemeinstellungen unter „Drucker & Scanner“ '
+          'fortsetzen.',
+  };
+
+  /// Ein gelöschter Auftrag hat nie gedruckt.
+  String get geloescht => switch (this) {
+    windows => auftragGeloeschtMessage,
+    macos =>
+      'Der Drucker hat den Bon nicht angenommen – er ist aus der '
+          'Druckerwarteschlange des Mac gelöscht. Drucker prüfen und erneut '
+          'drucken.',
+  };
+
+  /// Nur der eigene, schon abgebrochene Bon steht noch an.
+  String get eigenerImLoeschen => switch (this) {
+    windows => eigenerImLoeschenMessage,
+    macos =>
+      'Der letzte Bon wird in der Druckerwarteschlange des Mac noch '
+          'abgebrochen. Drucker einschalten oder kurz warten, dann erneut '
+          'drucken.',
+  };
+
+  /// Es warten noch [anzahl] Aufträge.
+  String wartend(int anzahl) => switch (this) {
+    windows => wartendeAuftraegeMessage(anzahl),
+    macos =>
+      anzahl == 1
+          ? 'In der Druckerwarteschlange des Mac wartet noch 1 Auftrag. Bitte '
+                'dort löschen oder den Drucker einschalten.'
+          : 'In der Druckerwarteschlange des Mac warten noch $anzahl Aufträge. '
+                'Bitte dort löschen oder den Drucker einschalten.',
+  };
+}
+
+/// Was vor einem Druck noch in der Warteschlange steht (Schritt 1).
+class Wartend {
+  const Wartend(this.anzahl, {this.eigeneImLoeschen = 0});
+
+  /// Aufträge, die noch nicht gedruckt oder gelöscht sind.
+  final int anzahl;
+
+  /// Davon eigene Bons, die das System gerade löscht
+  /// ([SpoolerAuftrag.eigenerImLoeschen]).
+  final int eigeneImLoeschen;
+}
 
 /// Ein Treiber, dessen Gerät selbst hält und wiederholt: die Warteschlange
 /// (`queue.dart`) versucht es nach einem Fehler nicht ein zweites Mal – das
@@ -92,7 +177,11 @@ Future<R> _isolateLauf<R>(FutureOr<R> Function() arbeit) =>
     Isolate.run(arbeit, debugName: 'spooler');
 
 /// Der Spooler dieses Systems; `null`, wo es (noch) keinen gibt.
-SpoolerFabrik? standardSpooler() => Platform.isWindows ? windowsSpooler : null;
+SpoolerFabrik? standardSpooler() => Platform.isWindows
+    ? windowsSpooler
+    : Platform.isMacOS
+    ? cupsSpooler
+    : null;
 
 /// Ergebnis eines Druckablaufs. Sendbar: es kommt aus dem Isolate zurück.
 class SpoolErgebnis {
@@ -137,26 +226,34 @@ class SpoolErgebnis {
 /// gedruckt werden darf. [wartend] zählt die Aufträge, die noch nicht
 /// gedruckt sind (nur gerufen, wenn `cJobs > 0`).
 ///
+/// Ein eigener Bon, den das System noch löscht, sperrt wie jeder andere: der
+/// neue Bon stünde hinter ihm, und ob der alte doch noch hinausgeht, weiß
+/// niemand. Nur der Satz ist ein anderer – der Auftrag ist ja nicht fremd.
+///
 /// Schweigen des Treibers heißt nicht „bereit“, sondern nichts: Papier und
 /// Deckel sperren nur, wenn das Bit gesetzt ist.
+/// [WarteschlangenZustand.offlineGemeldet] sperrt nie (siehe dort).
 SpoolErgebnis? warteschlangeSperre(
   WarteschlangenZustand zustand,
-  int Function() wartend,
-) {
+  Wartend Function() wartend, {
+  SystemTexte texte = SystemTexte.windows,
+}) {
   final detail = 'Warteschlange: $zustand';
   if (!zustand.vorhanden) {
     return SpoolErgebnis.fehler(
       errorPrinterOffline,
-      warteschlangeFehltMessage,
+      texte.fehlt,
       detail: detail,
     );
   }
   if (zustand.auftraege > 0) {
-    final anzahl = wartend();
-    if (anzahl > 0) {
+    final w = wartend();
+    if (w.anzahl > 0) {
       return SpoolErgebnis.fehler(
         errorPrinterNotReady,
-        wartendeAuftraegeMessage(anzahl),
+        w.eigeneImLoeschen == w.anzahl
+            ? texte.eigenerImLoeschen
+            : texte.wartend(w.anzahl),
         detail: detail,
       );
     }
@@ -165,7 +262,7 @@ SpoolErgebnis? warteschlangeSperre(
   if (s & printerStatusPaused != 0) {
     return SpoolErgebnis.fehler(
       errorPrinterOffline,
-      warteschlangeAngehaltenMessage,
+      texte.angehalten,
       detail: detail,
     );
   }
@@ -177,7 +274,7 @@ SpoolErgebnis? warteschlangeSperre(
           0) {
     return SpoolErgebnis.fehler(
       errorPrinterOffline,
-      warteschlangeOfflineMessage,
+      texte.offline,
       detail: detail,
     );
   }
@@ -192,7 +289,7 @@ SpoolErgebnis? warteschlangeSperre(
   if (s & printerStatusError != 0) {
     return SpoolErgebnis.fehler(
       errorPrinterOffline,
-      warteschlangeOfflineMessage,
+      texte.offline,
       detail: detail,
     );
   }
@@ -202,18 +299,23 @@ SpoolErgebnis? warteschlangeSperre(
 const String _paperOut = 'Drucker: Papier leer – neue Rolle einlegen.';
 const String _coverOpen = 'Drucker: Deckel offen – bitte schließen.';
 
-/// Wie viele Aufträge der Warteschlange noch nicht gedruckt sind. Ist die
-/// Liste nicht lesbar, zählt jeder Auftrag (`cJobs`).
+/// Wie viele Aufträge der Warteschlange noch nicht gedruckt sind, davon
+/// eigene im Löschen. Ist die Liste nicht lesbar, zählt jeder Auftrag
+/// (`cJobs`) als fremd.
 ///
 /// Warum nicht einfach `cJobs`: ein eben gedruckter Auftrag steht noch einen
 /// Augenblick mit `COMPLETE` in der Warteschlange (mit „Gedruckte Dokumente
 /// behalten“ sogar dauerhaft). Der nächste Bon direkt danach scheiterte sonst
 /// an seinem eigenen Vorgänger.
-int wartendeAuftraege(Spooler spooler, String queue, int cJobs) {
+Wartend wartendeAuftraege(Spooler spooler, String queue, int cJobs) {
   try {
-    return spooler.auftraege(queue).where((a) => a.wartend).length;
+    final wartend = spooler.auftraege(queue).where((a) => a.wartend).toList();
+    return Wartend(
+      wartend.length,
+      eigeneImLoeschen: wartend.where((a) => a.eigenerImLoeschen).length,
+    );
   } on Object {
-    return cJobs;
+    return Wartend(cJobs);
   }
 }
 
@@ -230,6 +332,7 @@ Future<SpoolErgebnis> spoolerDruck(
   Duration takt = spoolerTakt,
   Duration loeschPruefung = spoolerLoeschPruefung,
   Duration loeschTakt = spoolerLoeschTakt,
+  SystemTexte texte = SystemTexte.windows,
   Duration Function()? vergangen,
   Future<void> Function(Duration dauer)? warte,
   bool Function()? abgebrochen,
@@ -333,8 +436,8 @@ Future<SpoolErgebnis> spoolerDruck(
     return fertig(
       SpoolErgebnis.fehler(code, switch (code) {
         errorPaperOut => _paperOut,
-        errorPrinterOffline => warteschlangeOfflineMessage,
-        _ => auftragGeloeschtMessage,
+        errorPrinterOffline => texte.offline,
+        _ => texte.geloescht,
       }, detail: grund),
     );
   }
@@ -348,7 +451,7 @@ Future<SpoolErgebnis> spoolerDruck(
       return fertig(
         SpoolErgebnis.fehler(
           errorPrinterOffline,
-          warteschlangeOfflineMessage,
+          texte.offline,
           detail: 'Warteschlange nicht lesbar: $e',
         ),
       );
@@ -356,6 +459,7 @@ Future<SpoolErgebnis> spoolerDruck(
     final sperre = warteschlangeSperre(
       zustand,
       () => wartendeAuftraege(spooler, queue, zustand.auftraege),
+      texte: texte,
     );
     if (sperre != null) return fertig(sperre);
 
@@ -392,7 +496,7 @@ Future<SpoolErgebnis> spoolerDruck(
                 )
               : SpoolErgebnis.fehler(
                   errorPrinterOffline,
-                  warteschlangeOfflineMessage,
+                  texte.offline,
                   detail: '$e',
                 ),
         );
@@ -462,11 +566,7 @@ Future<SpoolErgebnis> spoolerDruck(
     // davor ist nichts hinaus.
     if (!geschrieben) {
       return fertig(
-        SpoolErgebnis.fehler(
-          errorPrinterOffline,
-          warteschlangeOfflineMessage,
-          detail: '$e',
-        ),
+        SpoolErgebnis.fehler(errorPrinterOffline, texte.offline, detail: '$e'),
       );
     }
     if (jobId != null) {
@@ -509,7 +609,11 @@ String warteschlangeLesen(SpoolerFabrik fabrik, String queue) {
   try {
     final zustand = spooler.zustand(queue);
     if (!zustand.vorhanden) return PrinterState.offline.wireName;
-    return warteschlangenStand(zustand.status, zustand.attribute);
+    return warteschlangenStand(
+      zustand.status,
+      zustand.attribute,
+      offlineGemeldet: zustand.offlineGemeldet,
+    );
   } on Object {
     return PrinterState.unknown.wireName;
   } finally {
@@ -537,6 +641,7 @@ Future<SpoolErgebnis> _druckImIsolat(
   Uint8List bytes,
   Duration beobachten,
   Duration takt,
+  SystemTexte texte,
   SendPort abbruchMelden,
 ) => lauf(() async {
   final abbruch = ReceivePort();
@@ -550,13 +655,14 @@ Future<SpoolErgebnis> _druckImIsolat(
       bytes,
       beobachten: beobachten,
       takt: takt,
+      texte: texte,
       abgebrochen: () => abgebrochen,
     );
   } on Object catch (e) {
     // fabrik() selbst gescheitert (Bibliothek fehlt): nichts hinaus.
     return SpoolErgebnis.fehler(
       errorPrinterOffline,
-      warteschlangeOfflineMessage,
+      texte.offline,
       detail: 'Spooler nicht verfügbar: $e',
     );
   } finally {
@@ -588,15 +694,21 @@ class SystemDrucker implements PrinterDriver, WiederholtSelbst {
     Future<bool> Function()? aktiv,
     AgentLog? log,
     Laeufer? lauf,
+    SystemTexte? texte,
     this.takt = spoolerTakt,
     this.loeschReserve = spoolerLoeschReserve,
-  }) : _fabrik = spooler,
+  }) : texte = texte ?? SystemTexte.windows,
+       _fabrik = spooler,
        _aktiv = aktiv ?? (() async => true),
        _log = log,
        _lauf = lauf ?? _isolateLauf;
 
-  /// Name der Windows-Warteschlange.
+  /// Name der Warteschlange (Windows oder CUPS).
   final String queue;
+
+  /// Die Sätze dieses Systems; die Registry gibt sie nach dem Betriebssystem
+  /// des Agenten vor (Vorgabe Windows, wie bis 1.6.0 vorgesehen).
+  final SystemTexte texte;
 
   final SpoolerFabrik? _fabrik;
 
@@ -661,6 +773,7 @@ class SystemDrucker implements PrinterDriver, WiederholtSelbst {
         bytes,
         rest.isNegative ? Duration.zero : rest,
         takt,
+        texte,
         rueck.sendPort,
       );
       _laufend = lauf;

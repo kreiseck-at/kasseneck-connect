@@ -1,14 +1,19 @@
 /// Druckerwarteschlange des Betriebssystems (`kind: system`, ab 1.6.0).
 ///
-/// Stufe 1 ist Windows: ein Bondrucker, der nur USB hat, hängt dort an einer
-/// Druckerwarteschlange (Herstellertreiber oder „Generic / Text Only“).
-/// Connect schickt ihm die ESC/POS-Bytes der Kasse unverändert als Datentyp
-/// RAW – die Kassenlade (`ESC p`) steckt im Bytestrom und geht mit.
+/// Windows und macOS: ein Bondrucker, der nur USB hat, hängt dort an einer
+/// Druckerwarteschlange (Windows: Herstellertreiber oder „Generic / Text
+/// Only“; macOS: CUPS mit Herstellertreiber oder „Allgemein“). Connect
+/// schickt ihm die ESC/POS-Bytes der Kasse unverändert als Rohdaten (Windows
+/// Datentyp RAW, CUPS `application/vnd.cups-raw`) – die Kassenlade (`ESC p`)
+/// steckt im Bytestrom und geht mit.
 ///
 /// Hier stehen die Schnittstelle zum Spooler, die Bitwerte aus `winspool.h`
 /// und alles, was sich ohne Windows entscheiden und prüfen lässt: Filter,
-/// Bondrucker-Muster, Reihenfolge, Deutung der Zustände. Die echten Aufrufe
-/// stehen in `spooler_windows.dart`.
+/// Bondrucker-Muster, Reihenfolge, Deutung der Zustände. Die Bits sind die
+/// gemeinsame Sprache: CUPS übersetzt seine Zustände in sie
+/// (`spooler_cups.dart`), damit beide Systeme denselben Druckablauf haben.
+/// Die echten Aufrufe stehen in `spooler_windows.dart` und
+/// `spooler_cups.dart`.
 ///
 /// **Die Bitzuordnung ist vorläufig.** Welche Status-Bits Windows bei einem
 /// USB-Bondrucker wirklich setzt (aus, Kabel gezogen, Papier leer, Löschen
@@ -163,17 +168,26 @@ class SpoolerDrucker {
     required this.name,
     required this.anschluss,
     required this.treiber,
+    this.anzeigename,
     this.standard = false,
     this.status = 0,
     this.attribute = 0,
     this.auftraege = 0,
     this.raw = RawEignung.unknown,
+    this.offlineGemeldet = false,
   });
 
-  /// Name der Warteschlange (`pPrinterName`).
+  /// Name der Warteschlange (`pPrinterName`, CUPS: Name der Warteschlange
+  /// wie `EPSON_TM_T20III`).
   final String name;
 
-  /// `pPortName`, etwa `USB001`.
+  /// Name für Menschen, wo er vom Namen der Warteschlange abweicht (CUPS:
+  /// `printer-info`, etwa „EPSON TM-T20III“). Windows: `null`.
+  final String? anzeigename;
+
+  /// `pPortName`, etwa `USB001`. CUPS: nur die Art des Anschlusses aus
+  /// `device-uri` (`USB`, `socket`, `dnssd` …) – nie die ganze Adresse, sie
+  /// trägt Seriennummer und Kennung des Geräts.
   final String anschluss;
 
   /// `pDriverName`.
@@ -190,6 +204,9 @@ class SpoolerDrucker {
   final int auftraege;
 
   final RawEignung raw;
+
+  /// Siehe [WarteschlangenZustand.offlineGemeldet].
+  final bool offlineGemeldet;
 }
 
 /// Ergebnis von [Spooler.liste]: die lesbaren Drucker und, was nicht lesbar
@@ -209,16 +226,19 @@ class WarteschlangenZustand {
     this.auftraege = 0,
     this.anschluss,
     this.treiber,
+    this.offlineGemeldet = false,
+    this.roh,
   }) : vorhanden = true;
 
   /// Die Warteschlange gibt es nicht (mehr).
-  const WarteschlangenZustand.fehlt()
+  const WarteschlangenZustand.fehlt({this.roh})
     : vorhanden = false,
       status = 0,
       attribute = 0,
       auftraege = 0,
       anschluss = null,
-      treiber = null;
+      treiber = null,
+      offlineGemeldet = false;
 
   final bool vorhanden;
   final int status;
@@ -229,22 +249,59 @@ class WarteschlangenZustand {
   final String? anschluss;
   final String? treiber;
 
+  /// Das System meldet den Drucker offline, aber die Meldung kann veraltet
+  /// sein (CUPS `offline-report`: bleibt nach dem Ausstecken stehen, bis der
+  /// nächste Auftrag läuft). Die Kasse sieht `offline`, gedruckt wird
+  /// trotzdem: sperrte die Vorprüfung, liefe nie wieder ein Auftrag, der die
+  /// Meldung aufhebt. Ist der Drucker wirklich weg, wartet der Auftrag, und
+  /// Schritt 3 und 4 greifen. Windows: immer `false`.
+  final bool offlineGemeldet;
+
+  /// Die Rohwerte des Systems für Log und Messung (CUPS: `printer-state`,
+  /// `printer-state-reasons`); Windows: `null`, die Bits sind roh.
+  final String? roh;
+
   @override
   String toString() => vorhanden
       ? 'Status 0x${status.toRadixString(16)}, Attribute '
             '0x${attribute.toRadixString(16)}, Aufträge $auftraege'
-      : 'fehlt';
+            '${offlineGemeldet ? ', offline gemeldet' : ''}'
+            '${roh == null ? '' : ' ($roh)'}'
+      : 'fehlt${roh == null ? '' : ' ($roh)'}';
 }
 
 /// Ein Auftrag in der Warteschlange (`EnumJobsW`, Stufe 1).
 class SpoolerAuftrag {
-  const SpoolerAuftrag(this.id, this.status);
+  const SpoolerAuftrag(this.id, this.status, {this.dokument, this.roh});
 
   final int id;
   final int status;
 
+  /// Dokumentname (`pDocument`, CUPS `job-name`); `null`, wenn das System
+  /// ihn nicht nennt (fremder Benutzer).
+  final String? dokument;
+
+  /// Rohwerte des Systems für Log und Messung (CUPS: `job-state`,
+  /// `job-state-reasons`); Windows: `null`.
+  final String? roh;
+
   /// Ob der Auftrag noch zählt (nicht schon gedruckt oder gelöscht).
   bool get wartend => status & (jobStatusFertig | jobStatusDeleted) == 0;
+
+  /// Ein eigener Bon (Dokumentname [spoolerDokumentname]), den das System
+  /// gerade löscht: Connect hat ihn nach einem Fehler abgebrochen, das
+  /// System ist damit noch nicht fertig (Windows `DELETING`, etwa solange
+  /// ein TCP-Anschluss hängt).
+  bool get eigenerImLoeschen =>
+      wartend &&
+      status & jobStatusDeleting != 0 &&
+      dokument == spoolerDokumentname;
+
+  @override
+  String toString() =>
+      'Auftrag $id Status 0x${status.toRadixString(16)}'
+      '${dokument == null ? '' : ' „$dokument“'}'
+      '${roh == null ? '' : ' ($roh)'}';
 }
 
 /// Ein Aufruf an den Spooler ist gescheitert.
@@ -325,9 +382,15 @@ typedef SpoolerFabrik = Spooler Function();
 // --- Liste für GET /v1/printers/system -----------------------------------
 
 /// Zustand einer Warteschlange für die Kasse: `offline` bei den Bits, die
-/// auch einen Druck ablehnen ([warteschlangeSperre]), sonst `online`.
-String warteschlangenStand(int status, int attribute) =>
-    attribute & printerAttributeWorkOffline != 0 ||
+/// auch einen Druck ablehnen ([warteschlangeSperre]) und bei
+/// [WarteschlangenZustand.offlineGemeldet], sonst `online`.
+String warteschlangenStand(
+  int status,
+  int attribute, {
+  bool offlineGemeldet = false,
+}) =>
+    offlineGemeldet ||
+        attribute & printerAttributeWorkOffline != 0 ||
         status &
                 (printerStatusOffline |
                     printerStatusNotAvailable |
@@ -348,12 +411,14 @@ List<Map<String, Object?>> systemDruckerListe(
   final sichtbar = roh
       .where((d) => !ausgeblendet(anschluss: d.anschluss, treiber: d.treiber))
       .toList();
-  int rang(SpoolerDrucker d) =>
-      vermutlichBondrucker(
-        name: d.name,
-        anschluss: d.anschluss,
-        treiber: d.treiber,
-      )
+  // Beide Namen: CUPS schreibt die Warteschlange mit Unterstrich
+  // (`EPSON_TM_T20III`), das Muster `TM-` trifft nur den Anzeigenamen.
+  bool bon(SpoolerDrucker d) => vermutlichBondrucker(
+    name: '${d.name} ${d.anzeigename ?? ''}',
+    anschluss: d.anschluss,
+    treiber: d.treiber,
+  );
+  int rang(SpoolerDrucker d) => bon(d)
       ? 0
       : usbAnschluss(d.anschluss)
       ? 1
@@ -361,23 +426,25 @@ List<Map<String, Object?>> systemDruckerListe(
   sichtbar.sort((a, b) {
     final r = rang(a).compareTo(rang(b));
     if (r != 0) return r;
-    return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    return (a.anzeigename ?? a.name).toLowerCase().compareTo(
+      (b.anzeigename ?? b.name).toLowerCase(),
+    );
   });
   return <Map<String, Object?>>[
     for (final d in sichtbar)
       <String, Object?>{
         'queue': d.name,
-        'name': d.name,
+        'name': d.anzeigename ?? d.name,
         'port': d.anschluss,
         'driver': d.treiber,
         'default': d.standard,
-        'likelyReceipt': vermutlichBondrucker(
-          name: d.name,
-          anschluss: d.anschluss,
-          treiber: d.treiber,
-        ),
+        'likelyReceipt': bon(d),
         'raw': d.raw.wireName,
-        'state': warteschlangenStand(d.status, d.attribute),
+        'state': warteschlangenStand(
+          d.status,
+          d.attribute,
+          offlineGemeldet: d.offlineGemeldet,
+        ),
         'configuredId': _eingerichteteId(d.name, eingerichtet),
       },
   ];
@@ -392,6 +459,7 @@ String? _eingerichteteId(String queue, List<PrinterConfig> eingerichtet) {
   return null;
 }
 
-/// Windows-Druckernamen unterscheiden Groß- und Kleinschreibung nicht.
+/// Druckernamen unterscheiden Groß- und Kleinschreibung nicht (Windows und
+/// CUPS).
 bool gleicheWarteschlange(String? a, String? b) =>
     a != null && b != null && a.trim().toLowerCase() == b.trim().toLowerCase();

@@ -41,7 +41,7 @@ import 'printers/queue.dart';
 import 'printers/registry.dart';
 import 'printers/spooler.dart' show SpoolerFabrik;
 import 'printers/statustakt.dart';
-import 'printers/system_drucker.dart' show standardSpooler;
+import 'printers/system_drucker.dart' show SystemTexte, standardSpooler;
 import 'printers/tcp9100.dart' show SocketConnector;
 import 'printers/vorpruefung.dart';
 import 'printers/wiederfinden.dart';
@@ -330,11 +330,13 @@ class Agent {
           verbinden: _geraeteVerbindung,
           bewieseneModelle: _bewieseneModelle,
           spooler: _spooler,
+          systemTexte: SystemTexte.fuer(_betriebssystem),
         );
-    // Systemdrucker gibt es in Stufe 1 nur unter Windows (Fähigkeit
+    // Systemdrucker gibt es unter Windows und macOS (Fähigkeit
     // `system_printers`); sonst ist `system` eine unbekannte Anbindung.
     final systemDrucker =
-        _betriebssystem == 'windows' && registry.spooler != null;
+        (_betriebssystem == 'windows' || _betriebssystem == 'macos') &&
+        registry.spooler != null;
     final queue =
         _queue ??
         PrintQueue(registry: registry, events: bus, log: log, clock: _clock);

@@ -174,6 +174,26 @@ void main() {
         if (!fehler.mayHavePrinted) {
           expect(liegend.where((a) => a.wartend), isEmpty);
         }
+        // Steht der eigene Bon noch im Löschen, sperrt der nächste – mit
+        // dem eigenen Satz, nicht mit „warten noch Aufträge“.
+        if (liegend.any((a) => a.eigenerImLoeschen)) {
+          PrinterFailure? zweiter;
+          try {
+            await d.print(_alleBytes, timeout: const Duration(seconds: 5));
+          } on PrinterFailure catch (f) {
+            zweiter = f;
+          }
+          // ignore: avoid_print
+          print(
+            'Nächster Bon: ${zweiter?.code}, ${zweiter?.message}, '
+            'mayHavePrinted ${zweiter?.mayHavePrinted}',
+          );
+          expect(zweiter, isNotNull);
+          if (zweiter!.code == errorPrinterNotReady) {
+            expect(zweiter.message, eigenerImLoeschenMessage);
+            expect(zweiter.mayHavePrinted, isFalse);
+          }
+        }
       } finally {
         spooler.schliesse();
       }

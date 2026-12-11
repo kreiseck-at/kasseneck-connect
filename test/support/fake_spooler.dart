@@ -14,6 +14,8 @@ class SpoolerSkript {
     this.status = 0,
     this.attribute = 0,
     this.fremdeAuftraege = const <int>[],
+    this.eigeneAuftraege = const <int>[],
+    this.offlineGemeldet = false,
     this.druckerAn = true,
     this.ausStatus = 0,
     this.verlauf,
@@ -41,6 +43,13 @@ class SpoolerSkript {
 
   /// Status fremder Aufträge, die schon in der Warteschlange stehen.
   final List<int> fremdeAuftraege;
+
+  /// Status eigener Bons (Dokumentname „Kasseneck Bon“) aus einem früheren
+  /// Druck, die noch in der Warteschlange stehen – etwa im Löschen.
+  final List<int> eigeneAuftraege;
+
+  /// Das System meldet offline, womöglich veraltet (CUPS `offline-report`).
+  final bool offlineGemeldet;
 
   /// Druckt der Drucker? An: der eigene Auftrag ist bei der ersten Abfrage
   /// gedruckt. Aus: er wartet mit [ausStatus] – bis [FakeSpooler.einschalten].
@@ -84,12 +93,19 @@ class SpoolerSkript {
 }
 
 class _Auftrag {
-  _Auftrag(this.id, this.status, {this.bytes, this.fremd = false});
+  _Auftrag(
+    this.id,
+    this.status, {
+    this.bytes,
+    this.fremd = false,
+    this.dokument = spoolerDokumentname,
+  });
 
   final int id;
   int status;
   final Uint8List? bytes;
   final bool fremd;
+  final String dokument;
 
   /// Abfragen seit dem Druck (für [SpoolerSkript.gedrucktBleibt]).
   int gedrucktSeit = 0;
@@ -101,6 +117,11 @@ class _Auftrag {
 class FakeSpooler implements Spooler {
   FakeSpooler(this.skript, {this.melde}) {
     for (final status in skript.fremdeAuftraege) {
+      _auftraege.add(
+        _Auftrag(_naechsteId++, status, fremd: true, dokument: 'Testseite'),
+      );
+    }
+    for (final status in skript.eigeneAuftraege) {
       _auftraege.add(_Auftrag(_naechsteId++, status, fremd: true));
     }
   }
@@ -159,6 +180,7 @@ class FakeSpooler implements Spooler {
       status: skript.status,
       attribute: skript.attribute,
       auftraege: _auftraege.length,
+      offlineGemeldet: skript.offlineGemeldet,
     );
   }
 
@@ -166,7 +188,8 @@ class FakeSpooler implements Spooler {
   List<SpoolerAuftrag> auftraege(String queue) {
     _merke('auftraege');
     return <SpoolerAuftrag>[
-      for (final a in _auftraege) SpoolerAuftrag(a.id, a.status),
+      for (final a in _auftraege)
+        SpoolerAuftrag(a.id, a.status, dokument: a.dokument),
     ];
   }
 

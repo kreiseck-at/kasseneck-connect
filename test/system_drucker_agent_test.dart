@@ -112,11 +112,20 @@ void main() {
       'unter Windows ohne Spooler (Bibliothek fehlt): nicht da',
       () async {
         await starten(mitSpooler: false);
-        // Außerhalb von Windows liefert standardSpooler() nichts.
+        // Außerhalb von Windows und macOS liefert standardSpooler() nichts.
         expect(await features(), isNot(contains('system_printers')));
       },
-      testOn: '!windows',
+      testOn: '!windows && !mac-os',
     );
+
+    test('unter macOS mit Spooler da, abschaltbar', () async {
+      await starten(betriebssystem: 'macos');
+      expect(await features(), contains('system_printers'));
+      await store.mutate(
+        (c) => c.copyWith(disabledFeatures: <String>['system_printers']),
+      );
+      expect(await features(), isNot(contains('system_printers')));
+    });
   });
 
   group('GET /v1/printers/system', () {
@@ -333,6 +342,21 @@ void main() {
       expect(
         antwort.json['error'],
         containsPair('message', systemDruckerAbgeschaltetMessage),
+      );
+      expect(aufrufe, isNot(contains('sende Kasseneck Bon')));
+    });
+
+    test('unter macOS: die Sätze des Mac (echter Isolate)', () async {
+      await starten(
+        betriebssystem: 'macos',
+        skript: const SpoolerSkript(status: printerStatusPaused),
+      );
+      final id = await systemDrucker();
+      final antwort = await drucke(id, 'bon-4');
+      expect(antwort.code, 'printer_offline');
+      expect(
+        antwort.json['error'],
+        containsPair('message', SystemTexte.macos.angehalten),
       );
       expect(aufrufe, isNot(contains('sende Kasseneck Bon')));
     });

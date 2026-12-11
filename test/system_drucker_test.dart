@@ -14,6 +14,7 @@ Future<SpoolErgebnis> drucke(
   FakeSpooler spooler, {
   Uint8List? bon,
   Duration beobachten = const Duration(milliseconds: 8500),
+  SystemTexte texte = SystemTexte.windows,
 }) {
   var jetzt = Duration.zero;
   return spoolerDruck(
@@ -21,6 +22,7 @@ Future<SpoolErgebnis> drucke(
     spooler.skript.queue,
     bon ?? beispielBon,
     beobachten: beobachten,
+    texte: texte,
     vergangen: () => jetzt,
     warte: (d) async => jetzt += d,
   );
@@ -229,9 +231,12 @@ void main() {
   });
 
   group('Vorprüfung: kein Byte hinaus', () {
-    Future<(SpoolErgebnis, FakeSpooler)> pruefe(SpoolerSkript skript) async {
+    Future<(SpoolErgebnis, FakeSpooler)> pruefe(
+      SpoolerSkript skript, {
+      SystemTexte texte = SystemTexte.windows,
+    }) async {
       final s = FakeSpooler(skript);
-      return (await drucke(s), s);
+      return (await drucke(s, texte: texte), s);
     }
 
     void keinByte(FakeSpooler s) =>
@@ -317,6 +322,112 @@ void main() {
 
     test('ein wartender Auftrag: Einzahl', () {
       expect(wartendeAuftraegeMessage(1), contains('wartet noch 1 Auftrag'));
+    });
+
+    // Gemessen in der Windows-CI: ein hängender eigener Auftrag bleibt nach
+    // dem Löschen auf RETAINED | PRINTING | DELETING (0x2014), solange der
+    // TCP-Anschluss hängt.
+    const imLoeschen =
+        jobStatusRetained | jobStatusPrinting | jobStatusDeleting;
+
+    test(
+      'eigener Bon noch im Löschen: sperrt wie jeder Auftrag, eigener Satz',
+      () async {
+        final (e, s) = await pruefe(
+          const SpoolerSkript(eigeneAuftraege: <int>[imLoeschen]),
+        );
+        expect(e.code, errorPrinterNotReady);
+        expect(e.meldung, eigenerImLoeschenMessage);
+        expect(e.mayHavePrinted, isFalse);
+        keinByte(s);
+        expect(s.aufrufe.where((a) => a.startsWith('loesche')), isEmpty);
+        expect(s.liegend, 1);
+      },
+    );
+
+    test('eigener im Löschen und ein fremder: der allgemeine Satz', () async {
+      final (e, s) = await pruefe(
+        const SpoolerSkript(
+          fremdeAuftraege: <int>[0],
+          eigeneAuftraege: <int>[imLoeschen],
+        ),
+      );
+      expect(e.meldung, wartendeAuftraegeMessage(2));
+      keinByte(s);
+    });
+
+    test('fremder Auftrag im Löschen: der allgemeine Satz', () async {
+      final (e, s) = await pruefe(
+        const SpoolerSkript(fremdeAuftraege: <int>[jobStatusDeleting]),
+      );
+      expect(e.meldung, wartendeAuftraegeMessage(1));
+      keinByte(s);
+    });
+
+    test('eigener Bon, der noch wartet (nicht im Löschen): der allgemeine '
+        'Satz', () async {
+      final (e, s) = await pruefe(
+        const SpoolerSkript(eigeneAuftraege: <int>[0]),
+      );
+      expect(e.meldung, wartendeAuftraegeMessage(1));
+      keinByte(s);
+    });
+
+    test('offline gemeldet (veraltet möglich): gedruckt wird trotzdem, die '
+        'Kasse sieht offline', () async {
+      const skript = SpoolerSkript(offlineGemeldet: true);
+      final (e, _) = await pruefe(skript);
+      expect(e.ok, isTrue);
+      expect(
+        warteschlangeLesen(() => FakeSpooler(skript), skript.queue),
+        'offline',
+      );
+    });
+
+    test('Sätze des Mac: ohne Windows, mit „Drucker & Scanner“', () async {
+      const mac = SystemTexte.macos;
+      final faelle = <(SpoolerSkript, String)>[
+        (const SpoolerSkript(vorhanden: false), mac.fehlt),
+        (const SpoolerSkript(status: printerStatusPaused), mac.angehalten),
+        (const SpoolerSkript(status: printerStatusOffline), mac.offline),
+        (const SpoolerSkript(fremdeAuftraege: <int>[0]), mac.wartend(1)),
+        (
+          const SpoolerSkript(eigeneAuftraege: <int>[imLoeschen]),
+          mac.eigenerImLoeschen,
+        ),
+      ];
+      for (final (skript, satz) in faelle) {
+        final (e, s) = await pruefe(skript, texte: mac);
+        expect(e.meldung, satz);
+        keinByte(s);
+      }
+      for (final satz in <String>[
+        mac.fehlt,
+        mac.offline,
+        mac.angehalten,
+        mac.geloescht,
+        mac.eigenerImLoeschen,
+        mac.wartend(1),
+        mac.wartend(2),
+      ]) {
+        expect(satz, isNot(contains('Windows')));
+        expect(satz, contains('Mac'));
+      }
+      expect(mac.offline, contains('„Drucker & Scanner“'));
+      expect(mac.wartend(2), contains('warten noch 2 Aufträge'));
+    });
+
+    test('Sätze von Windows: byte-gleich zu den Konstanten', () {
+      const w = SystemTexte.windows;
+      expect(w.fehlt, warteschlangeFehltMessage);
+      expect(w.offline, warteschlangeOfflineMessage);
+      expect(w.angehalten, warteschlangeAngehaltenMessage);
+      expect(w.geloescht, auftragGeloeschtMessage);
+      expect(w.eigenerImLoeschen, eigenerImLoeschenMessage);
+      expect(w.wartend(3), wartendeAuftraegeMessage(3));
+      expect(SystemTexte.fuer('windows'), w);
+      expect(SystemTexte.fuer('linux'), w);
+      expect(SystemTexte.fuer('macos'), SystemTexte.macos);
     });
 
     test('nur gedruckte Aufträge in der Liste: es wird gedruckt', () async {

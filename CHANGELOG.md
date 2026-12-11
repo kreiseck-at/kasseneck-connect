@@ -47,6 +47,9 @@ Warteschlange, damit ihn das System nicht nach dem Einschalten druckt.
   wartet weiter (`printer_not_ready`), aber mit eigenem Satz: „Der letzte Bon
   wird in der Windows-Druckerwarteschlange noch abgebrochen. Drucker
   einschalten oder kurz warten, dann erneut drucken.“
+- **Vorab-Release für einen Pilot:** `tool/release.sh --vorab` (GitHub
+  „Pre-release“, nie das neueste; kein Connect bietet es an) und
+  `tool/release.sh --freigeben`.
 - **Messwerkzeug `drucker-messen`:** ohne `--queue` die Drucker des Computers,
   mit `--queue` schreibt es jede Änderung an Warteschlange und Aufträgen (Bits
   mit Namen, Rohwerte von CUPS) mit Zeit auf den Bildschirm und nach

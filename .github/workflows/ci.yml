@@ -78,6 +78,11 @@ jobs:
       - name: Spooler-Tests
         run: dart test test/windows_spooler_test.dart test/system_drucker_test.dart --reporter expanded
 
+      # Eigener Schritt: dieselbe Warteschlange, nie gleichzeitig mit den
+      # Spooler-Tests oben.
+      - name: Der ganze Weg der Kasse (Agent, run)
+        run: dart test test/windows_agent_test.dart --reporter expanded
+
   macos-cups:
     name: macOS-CUPS
     # Drucker am Mac (kind: system) gegen das echte CUPS: Liste, alle 256

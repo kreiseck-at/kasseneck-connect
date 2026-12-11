@@ -3,6 +3,18 @@
 #
 #   tool/release.sh --dry-run     # nur zeigen, was passieren würde
 #   tool/release.sh               # wirklich veröffentlichen
+#   tool/release.sh --vorab       # Vorab-Release für einen Pilot
+#   tool/release.sh --freigeben   # das Vorab-Release dieser Version freigeben
+#
+# Vorab-Release (`--vorab`): GitHub führt es als „Pre-release“, nie als
+# neuestes. Der Feed (`releases/latest/download/latest.json`) und die Links
+# der Kasse zeigen weiter auf das letzte gewöhnliche Release: kein Connect
+# bietet die Version zum Aktualisieren an. Den Pilot erreicht sie nur über die
+# direkten Links, die das Skript nennt. Danach prüft es, dass das neueste
+# Release unverändert ist. `--freigeben` macht dasselbe Release später ohne
+# neuen Upload zum neuesten. Braucht der Pilot eine Änderung, wird die
+# nächste Version (etwa 1.6.1) gewöhnlich veröffentlicht: auf eine gleiche
+# Versionsnummer aktualisiert Connect nicht.
 #
 # Der Lauf ist **von Hand** gedacht und läuft nicht in der CI: er braucht eine
 # angemeldete `gh` (`gh auth login`) mit Schreibrecht auf das Repo.
@@ -56,9 +68,16 @@ VERSION="$(pubspec_version)"
 TAG="v$VERSION"
 
 DRY_RUN=0
+MODUS=gewoehnlich
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
+    --vorab|--freigeben)
+      if [ "$MODUS" != gewoehnlich ]; then
+        echo "--vorab und --freigeben schließen sich aus." >&2
+        exit 64
+      fi
+      MODUS="${arg#--}" ;;
     *) echo "Unbekannte Option: $arg" >&2; exit 64 ;;
   esac
 done
@@ -74,6 +93,23 @@ run() {
 if ! command -v gh >/dev/null 2>&1; then
   echo "gh (GitHub CLI) wurde nicht gefunden — https://cli.github.com" >&2
   exit 70
+fi
+
+# Freigeben: das bestehende Vorab-Release wird das neueste, nichts wird
+# hochgeladen.
+if [ "$MODUS" = freigeben ]; then
+  vorab="$(gh release view "$TAG" --repo "$REPO" --json isPrerelease --jq .isPrerelease 2>/dev/null || true)"
+  if [ "$vorab" != "true" ]; then
+    echo "$TAG ist auf $REPO kein Vorab-Release (fehlt oder ist schon freigegeben) – nichts zu tun." >&2
+    exit 70
+  fi
+  run gh release edit "$TAG" --repo "$REPO" --prerelease=false --latest
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "Probelauf: nichts geändert."
+  else
+    echo "Freigegeben: $TAG ist das neueste Release, Connect bietet es zum Aktualisieren an."
+  fi
+  exit 0
 fi
 
 # Ein zweiter Lauf mit derselben Version darf nicht stillschweigend über ein
@@ -248,7 +284,37 @@ if [ ! -s "$NOTES_FILE" ]; then
   echo "Kasseneck Connect $VERSION." > "$NOTES_FILE"
 fi
 
-run gh release create "$TAG" --repo "$REPO" --title "$TAG" --notes-file "$NOTES_FILE" "${ASSET_FILES[@]}"
+VORAB_ARGS=()
+if [ "$MODUS" = vorab ]; then
+  VORAB_ARGS=(--prerelease --latest=false)
+fi
+# Leeres Feld unter `set -u` auch mit bash 3.2 (macOS): nur einsetzen, wenn belegt.
+run gh release create "$TAG" --repo "$REPO" --title "$TAG" --notes-file "$NOTES_FILE" ${VORAB_ARGS[@]+"${VORAB_ARGS[@]}"} "${ASSET_FILES[@]}"
+
+if [ "$MODUS" = vorab ]; then
+  echo
+  echo "Vorab-Release $TAG: kein Connect bietet es zum Aktualisieren an, die Kasse verlinkt weiter das letzte Release."
+  echo "Direkte Links für den Pilot:"
+  for datei in "${ASSET_FILES[@]}"; do
+    name="$(basename "$datei")"
+    [ "$name" = "latest.json" ] && continue
+    echo "  https://github.com/$REPO/releases/download/$TAG/$name"
+  done
+  if [ "$DRY_RUN" -eq 0 ]; then
+    neuestes="$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || true)"
+    if [ "$neuestes" = "$TAG" ]; then
+      echo "FEHLER: GitHub führt $TAG als neuestes Release – Connect bietet es allen an." >&2
+      echo "Sofort zurück: gh release edit $TAG --repo $REPO --prerelease --latest=false" >&2
+      exit 70
+    elif [ -z "$neuestes" ]; then
+      echo "WARNUNG: Das neueste Release ließ sich nicht abfragen – von Hand prüfen:" >&2
+      echo "  https://github.com/$REPO/releases/latest" >&2
+    else
+      echo "Geprüft: Das neueste Release bleibt $neuestes."
+    fi
+  fi
+  echo "Später für alle freigeben: tool/release.sh --freigeben"
+fi
 
 if [ "${#MISSING[@]}" -gt 0 ]; then
   echo

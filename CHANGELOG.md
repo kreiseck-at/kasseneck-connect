@@ -48,8 +48,9 @@ Warteschlange, damit ihn das System nicht nach dem Einschalten druckt.
   wird in der Windows-Druckerwarteschlange noch abgebrochen. Drucker
   einschalten oder kurz warten, dann erneut drucken.“
 - **Vorab-Release für einen Pilot:** `tool/release.sh --vorab` (GitHub
-  „Pre-release“, nie das neueste; kein Connect bietet es an) und
-  `tool/release.sh --freigeben`.
+  „Pre-release“, nie das neueste; kein Connect bietet es an; der Tag zeigt
+  auf den gebauten, gepushten Stand) und `tool/release.sh --freigeben` (nur
+  mit jeder Datei des bisher neuesten Releases).
 - **Messwerkzeug `drucker-messen`:** ohne `--queue` die Drucker des Computers,
   mit `--queue` schreibt es jede Änderung an Warteschlange und Aufträgen (Bits
   mit Namen, Rohwerte von CUPS) mit Zeit auf den Bildschirm und nach

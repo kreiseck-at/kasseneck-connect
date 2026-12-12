@@ -11,8 +11,11 @@
 # der Kasse zeigen weiter auf das letzte gewöhnliche Release: kein Connect
 # bietet die Version zum Aktualisieren an. Den Pilot erreicht sie nur über die
 # direkten Links, die das Skript nennt. Danach prüft es, dass das neueste
-# Release unverändert ist. `--freigeben` macht dasselbe Release später ohne
-# neuen Upload zum neuesten. Braucht der Pilot eine Änderung, wird die
+# Release unverändert ist. Der Tag zeigt auf den gebauten Stand (`HEAD`, muss
+# auf GitHub liegen), nicht auf main: der Pilot läuft vor dem Merge. Die
+# Installer kommen aus dem CI-Lauf genau dieses Stands. `--freigeben` macht
+# dasselbe Release später ohne neuen Upload zum neuesten, aber nur, wenn es
+# jede Datei des bisher neuesten hat (sonst brächen die Links auf „latest“). Braucht der Pilot eine Änderung, wird die
 # nächste Version (etwa 1.6.1) gewöhnlich veröffentlicht: auf eine gleiche
 # Versionsnummer aktualisiert Connect nicht.
 #
@@ -103,6 +106,15 @@ if [ "$MODUS" = freigeben ]; then
     echo "$TAG ist auf $REPO kein Vorab-Release (fehlt oder ist schon freigegeben) – nichts zu tun." >&2
     exit 70
   fi
+  bisher="$(gh release view --repo "$REPO" --json assets --jq '.assets[].name' 2>/dev/null | sort -u)"
+  jetzt="$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' 2>/dev/null | sort -u)"
+  fehlend="$(comm -23 <(printf '%s\n' "$bisher") <(printf '%s\n' "$jetzt") | sed '/^$/d')"
+  if [ -n "$fehlend" ]; then
+    echo "$TAG fehlen Dateien, die das bisher neueste Release hat – die Links der Kasse auf „latest“ brächen:" >&2
+    printf '  %s\n' $fehlend >&2
+    echo "Erst hochladen (gh release upload $TAG …), dann freigeben." >&2
+    exit 70
+  fi
   run gh release edit "$TAG" --repo "$REPO" --prerelease=false --latest
   if [ "$DRY_RUN" -eq 1 ]; then
     echo "Probelauf: nichts geändert."
@@ -118,6 +130,16 @@ if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
   echo "Release $TAG existiert bereits auf $REPO." >&2
   echo "Version in pubspec.yaml erhöhen oder das bestehende Release von Hand löschen." >&2
   exit 70
+fi
+
+# Vorab: der Tag zeigt auf den gebauten Stand; der muss auf GitHub liegen.
+# Vor jeder Prüfung und Notarisierung, damit nichts Falsches eingereicht wird.
+if [ "$MODUS" = vorab ]; then
+  ZIEL="$(git rev-parse HEAD)"
+  if [ -z "$(git branch -r --contains "$ZIEL" 2>/dev/null)" ]; then
+    echo "Der Stand $ZIEL liegt nicht auf GitHub – erst pushen, dann die Installer aus dem CI-Lauf dieses Stands nehmen." >&2
+    exit 70
+  fi
 fi
 
 # Plattformschlüssel des Feeds -> Dateiname (mit Version) in build/.
@@ -286,7 +308,7 @@ fi
 
 VORAB_ARGS=()
 if [ "$MODUS" = vorab ]; then
-  VORAB_ARGS=(--prerelease --latest=false)
+  VORAB_ARGS=(--prerelease --latest=false --target "$ZIEL")
 fi
 # Leeres Feld unter `set -u` auch mit bash 3.2 (macOS): nur einsetzen, wenn belegt.
 run gh release create "$TAG" --repo "$REPO" --title "$TAG" --notes-file "$NOTES_FILE" ${VORAB_ARGS[@]+"${VORAB_ARGS[@]}"} "${ASSET_FILES[@]}"

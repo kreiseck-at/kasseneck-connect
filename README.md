@@ -1021,8 +1021,10 @@ tool/release.sh                  # legt das Release v<version> mit allen Assets 
 (`releases/latest/…`) zeigen weiter auf das letzte gewöhnliche Release, kein
 Connect bietet die Version zum Aktualisieren an. Den Pilot erreicht sie nur
 über die direkten Links, die das Skript ausgibt; danach prüft es, dass das
-neueste Release unverändert ist. `tool/release.sh --freigeben` macht dasselbe
-Release später ohne neuen Upload zum neuesten. Braucht der Pilot eine Änderung,
+neueste Release unverändert ist. Der Tag zeigt auf den gebauten Stand (`HEAD`,
+muss gepusht sein), nicht auf main; die Installer kommen aus dem CI-Lauf genau
+dieses Stands. `tool/release.sh --freigeben` macht dasselbe Release später ohne
+neuen Upload zum neuesten, aber nur, wenn es jede Datei des bisher neuesten hat. Braucht der Pilot eine Änderung,
 erscheint die nächste Version (etwa 1.6.1) gewöhnlich: Auf eine gleiche
 Versionsnummer aktualisiert Connect nicht.
 

@@ -117,6 +117,9 @@ const List<String> bondruckerMuster = <String>[
   'CT-S',
   '80mm',
   '58mm',
+  // Windows-Treiber für Bondrucker ohne eigenen Treiber (Anleitung); an USB
+  // fast immer ein Bon- oder Etikettendrucker.
+  'Generic / Text Only',
 ];
 
 /// Ob ein Drucker mit [anschluss] und [treiber] gar nicht in die Liste gehört.

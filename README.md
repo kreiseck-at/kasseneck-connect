@@ -860,7 +860,7 @@ OneNote, Fax und Datei-Anschlüsse:
 ```
 
 `likelyReceipt`: USB-Anschluss und Name oder Treiber nach Bondrucker (POS,
-Receipt, Thermal, TM-, TSP, 80mm …) – nur Reihenfolge und Gruppe, nie ein
+Receipt, Thermal, TM-, TSP, 80mm, Generic / Text Only …) – nur Reihenfolge und Gruppe, nie ein
 Ausschluss. `configuredId`: schon in Connect eingerichtet. Angelegt wird mit
 `PUT /v1/printers` und `{name, kind: "system", queue}`; dieselbe Warteschlange
 (Groß/Klein egal) bleibt ein Drucker.

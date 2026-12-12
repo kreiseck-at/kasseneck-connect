@@ -817,6 +817,26 @@ void main() {
         isTrue,
         reason: 'auch der Treibername zählt',
       );
+      // Der Windows-Treiber, den die Anleitung für Bondrucker ohne eigenen
+      // Treiber nennt: an USB fast immer ein Bon- oder Etikettendrucker.
+      expect(
+        vermutlichBondrucker(
+          name: 'Generic / Text Only',
+          anschluss: 'USB001',
+          treiber: 'Generic / Text Only',
+        ),
+        isTrue,
+        reason: 'Generic / Text Only an USB',
+      );
+      expect(
+        vermutlichBondrucker(
+          name: 'Generic / Text Only',
+          anschluss: 'FILE:',
+          treiber: 'Generic / Text Only',
+        ),
+        isFalse,
+        reason: 'ohne USB nicht',
+      );
     });
 
     test('Reihenfolge, Felder, configuredId; nichts ausgeschlossen', () {

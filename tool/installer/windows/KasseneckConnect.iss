@@ -5,7 +5,7 @@
 ;
 ; Installiert ohne Administratorrechte nach %LocalAppData%\KasseneckConnect,
 ; trägt danach den Autostart beim angemeldeten Benutzer ein und startet den
-; Agenten ohne Fenster. Klappt das nicht, sagt es der Assistent. Das Paket ist **unsigniert** (v1.0) — SmartScreen meldet sich beim
+; Agenten ohne Fenster. Klappt das nicht, meldet es der Installer. Das Paket ist **unsigniert** (v1.0) — SmartScreen meldet sich beim
 ; ersten Start; die Anleitung dazu steht in der README.
 
 #ifndef AppVersion
@@ -57,11 +57,18 @@ Source: "..\..\..\build\kasseneck-connect-start.exe"; DestDir: "{app}"; DestName
 Name: "{group}\{#AppName} — Kopplungscode"; Filename: "{cmd}"; Parameters: "/k """"{app}\{#AppExe}"" pair"""; IconFilename: "{app}\{#AppExe}"
 Name: "{group}\{#AppName} — Diagnose"; Filename: "{cmd}"; Parameters: "/k """"{app}\{#AppExe}"" doctor"""; IconFilename: "{app}\{#AppExe}"
 
+[Run]
+; Nur auf Wunsch: die Kasse findet Connect selbst, den Code braucht sie selten.
+Filename: "{cmd}"; Parameters: "/k """"{app}\{#AppExe}"" pair"""; Description: "Kopplungscode anzeigen"; Flags: postinstall nowait skipifsilent unchecked
+
 [UninstallRun]
 ; Vor dem Löschen der Dateien: Autostart entfernen und Agenten anhalten.
 Filename: "{app}\{#AppExe}"; Parameters: "uninstall-autostart"; RunOnceId: "UninstallAutostart"; Flags: runhidden waituntilterminated
 
 [Code]
+var
+  Laeuft: Boolean;
+
 function AlteAufgabeDa: Boolean;
 var
   ResultCode: Integer;
@@ -109,13 +116,13 @@ begin
     EntferneAlteAufgabe;
     // Fehlschläge beider Aufrufe sind erwartbar (kein Prozess, keine Aufgabe)
     // und dürfen das Update nicht aufhalten: schlimmstenfalls meldet [Files]
-    // gleich darauf eine gesperrte Datei, und der Assistent bietet seinen
+    // gleich darauf eine gesperrte Datei, und der Installer bietet seinen
     // eigenen Ausweg an.
   end;
 end;
 
 // Autostart eintragen und Agenten starten. `install-autostart` endet erst mit
-// 0, wenn der Agent antwortet. Bis 1.6.0 sah der Assistent nicht nach: Connect
+// 0, wenn der Agent antwortet. Bis 1.6.0 sah der Installer nicht nach: Connect
 // lief nicht, und niemand erfuhr es.
 procedure CurStepChanged(CurStep: TSetupStep);
 var
@@ -124,12 +131,21 @@ begin
   if CurStep <> ssPostInstall then
     Exit;
   WizardForm.StatusLabel.Caption := 'Connect wird gestartet …';
+  Laeuft := True;
   if (not Exec(ExpandConstant('{app}\{#AppExe}'), 'install-autostart', '', SW_HIDE,
       ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
   begin
+    Laeuft := False;
     Log('install-autostart: Code ' + IntToStr(ResultCode));
     SuppressibleMsgBox('Kasseneck Connect ist installiert, konnte aber nicht starten.' + #13#10 + #13#10 +
       'Bitte den PC neu starten. Findet die Kasse Connect danach nicht, ein Foto dieser Meldung an Kasseneck schicken.',
       mbError, MB_OK, IDOK);
   end;
+end;
+
+// Die Schlussseite behauptet nur, was stimmt.
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and (not Laeuft) then
+    WizardForm.FinishedLabel.Caption := 'Kasseneck Connect ist installiert, läuft aber noch nicht. Bitte den PC neu starten.';
 end;

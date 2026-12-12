@@ -143,8 +143,8 @@ und `sudo pkgutil --forget at.kasseneck.connect`.
    ausführen“, sonst landet Connect womöglich bei einem anderen Benutzer. Der
    Installer trägt den Start beim angemeldeten Benutzer ein (ab 1.6.1
    Run-Schlüssel in `HKCU`, davor eine Aufgabe in der Aufgabenplanung) und
-   startet den Agenten ohne Fenster. Antwortet der Agent nicht, sagt es der
-   Assistent.
+   startet den Agenten ohne Fenster. Antwortet der Agent nicht, meldet es der
+   Installer.
 4. Im selben Ordner liegen auch `config.json` und `logs\` — alles gehört dem
    angemeldeten Benutzer. Beim Deinstallieren nimmt Windows nur die
    Programmdateien mit; Kopplung und Drucker bleiben stehen, bis der Ordner von

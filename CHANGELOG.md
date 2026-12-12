@@ -19,12 +19,14 @@ Administratorrechte und ohne schwarzes Fenster.
 - **Kein schwarzes Fenster mehr.** Der neue Starter
   `kasseneck-connect-start.exe` startet den Agenten unsichtbar. Bisher beendete
   das Schließen des Fensters auch Connect.
-- **Der Assistent sagt, wenn etwas nicht geklappt hat.** `install-autostart`
+- **Der Installer meldet, wenn etwas nicht geklappt hat.** `install-autostart`
   wartet bis zu 20 s, bis der Agent antwortet, und meldet sonst einen Fehler;
   der Installer zeigt ihn. Bisher endete er immer mit „fertig“.
 - **Nur ein Agent je Benutzer (Windows).** Ein zweiter Start endet mit „Connect
   läuft schon.“ statt sich den nächsten Port zu nehmen.
 - Startmenü: „Kopplungscode“ und „Diagnose“ bleiben offen, bis man sie schließt.
+  Am Ende der Installation ist „Kopplungscode anzeigen“ nicht mehr vorausgewählt,
+  sonst stünde doch wieder ein schwarzes Fenster da.
 - CI: Installation, nächster Start, Update und Deinstallation als gewöhnlicher
   Windows-Benutzer ohne Administratorrechte.
 

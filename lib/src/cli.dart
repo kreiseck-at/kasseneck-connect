@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:args/args.dart';
+import 'package:path/path.dart' as p;
 
 import 'agent.dart';
 import 'autostart/autostart.dart';
@@ -12,6 +14,10 @@ import 'doctor.dart';
 import 'log/launchd_logs.dart';
 import 'log/logger.dart';
 import 'pairing/pairing.dart';
+import 'printers/driver.dart';
+import 'printers/drucker_messung.dart';
+import 'printers/spooler.dart';
+import 'printers/system_drucker.dart';
 import 'process_runner.dart';
 import 'tls/certificates.dart';
 import 'tls/trust.dart';
@@ -32,8 +38,23 @@ const List<String> agentCommands = <String>[
   'zertifikat-vertrauen',
   'betrieb-abwarten',
   'doctor',
+  'drucker-messen',
   'version',
 ];
+
+/// Optionen von `drucker-messen`.
+ArgParser _messenParser() => ArgParser()
+  ..addOption(
+    'queue',
+    help: 'Name der Warteschlange; ohne: Liste der Drucker am Computer.',
+  )
+  ..addOption('sekunden', defaultsTo: '120', help: 'Dauer der Messung.')
+  ..addOption('takt', defaultsTo: '200', help: 'Abfragetakt in Millisekunden.')
+  ..addFlag(
+    'testbon',
+    negatable: false,
+    help: 'Zu Beginn einen kurzen Testbon über Connect drucken.',
+  );
 
 /// Baut den Argument-Parser des Agenten.
 ArgParser buildArgParser() {
@@ -46,7 +67,10 @@ ArgParser buildArgParser() {
     )
     ..addFlag('version', negatable: false, help: 'Version ausgeben.');
   for (final command in agentCommands) {
-    parser.addCommand(command, ArgParser());
+    parser.addCommand(
+      command,
+      command == 'drucker-messen' ? _messenParser() : ArgParser(),
+    );
   }
   return parser;
 }
@@ -57,7 +81,8 @@ ArgParser buildArgParser() {
 /// Datenverzeichnis, Ersatz für das Warten auf SIGINT/SIGTERM, Wunschport,
 /// Browser, Autostart-Weg, die beiden Abfragen der Diagnose, Betriebssystem,
 /// Umgebung (`HOME`) und der Programmstart für `openssl`/`security` (Runner,
-/// dazu der Starter für Aufrufe mit Zeitgrenze). Ohne sie
+/// dazu der Starter für Aufrufe mit Zeitgrenze) und die Druckerwarteschlange
+/// für `drucker-messen` und `run` ([spooler], [messUhr]). Ohne sie
 /// entscheidet das laufende System — kein Test startet ein echtes
 /// `launchctl`, keiner fragt echte Drucker oder den echten Schlüsselbund.
 Future<int> runCli(
@@ -75,6 +100,9 @@ Future<int> runCli(
   Map<String, String>? environment,
   ProcessRunner? runProcess,
   ProcessStarter? startProcess,
+  SpoolerFabrik? spooler,
+  ({Duration Function() vergangen, Future<void> Function(Duration) warte})?
+  messUhr,
 }) async {
   final stdoutSink = out ?? stdout;
   final stderrSink = err ?? stderr;
@@ -131,6 +159,10 @@ Future<int> runCli(
         https: os == 'macos',
         runProcess: run,
         startProcess: start,
+        // Wie bei `doctor`: ein vorgegebenes Betriebssystem kommt nur aus
+        // Tests, die fragen nie die echte Druckerwarteschlange.
+        spooler:
+            spooler ?? (operatingSystem == null ? standardSpooler() : null),
         neustartMoeglich: () => neustartMoeglich(
           os,
           autostart ?? autostartForPlatform(paths: resolvedPaths),
@@ -185,6 +217,17 @@ Future<int> runCli(
         operatingSystem: operatingSystem,
         runProcess: run,
         startProcess: start,
+      );
+    case 'drucker-messen':
+      return _druckerMessen(
+        results.command!,
+        resolvedPaths,
+        stdoutSink,
+        stderrSink,
+        spooler: spooler ?? standardSpooler(),
+        texte: SystemTexte.fuer(os),
+        awaitShutdown: awaitShutdown,
+        uhr: messUhr,
       );
   }
 
@@ -377,6 +420,7 @@ Future<int> _runAgent(
   required ProcessRunner runProcess,
   required ProcessStarter startProcess,
   required Future<bool> Function() neustartMoeglich,
+  required SpoolerFabrik? spooler,
 }) {
   final log = AgentLog(paths.logDirectory);
   final done = Completer<int>();
@@ -397,6 +441,7 @@ Future<int> _runAgent(
           runProcess: runProcess,
           startProcess: startProcess,
           neustartMoeglich: neustartMoeglich,
+          spooler: spooler,
         );
       } on Object catch (e) {
         // Der Ablauf selbst ist gescheitert — das beendet den Befehl.
@@ -429,6 +474,7 @@ Future<int> _serveAgent(
   required ProcessRunner runProcess,
   required ProcessStarter startProcess,
   required Future<bool> Function() neustartMoeglich,
+  required SpoolerFabrik? spooler,
 }) async {
   // launchd hängt Ausgabe und Fehler unbegrenzt an; beim Start kürzen.
   kuerzeLaunchdLogs(paths.logDirectory, log: log);
@@ -448,6 +494,7 @@ Future<int> _serveAgent(
     preferredHttpsPort: config.httpsPort,
     runProcess: runProcess,
     startProcess: startProcess,
+    spooler: spooler,
     // Neustart auf Zuruf: der Agent hält an, der Prozess endet, der
     // Autostart startet ihn neu.
     neustart: await neustartMoeglich()
@@ -505,6 +552,133 @@ Future<int> _printPairingCode(ConfigPaths paths, StringSink out) async {
   return 0;
 }
 
+/// `drucker-messen`: ohne `--queue` die Liste der Drucker am Computer, mit
+/// `--queue` die Messung (siehe `drucker_messung.dart`), auf dem Bildschirm
+/// und in `logs/drucker-messung-<Zeit>.txt`.
+Future<int> _druckerMessen(
+  ArgResults optionen,
+  ConfigPaths paths,
+  StringSink out,
+  StringSink err, {
+  required SpoolerFabrik? spooler,
+  required SystemTexte texte,
+  Future<void> Function()? awaitShutdown,
+  ({Duration Function() vergangen, Future<void> Function(Duration) warte})? uhr,
+}) async {
+  if (spooler == null) {
+    err.writeln(systemDruckerNurWindowsMessage);
+    return exitCodeFailed;
+  }
+  final queue = optionen.option('queue');
+  final sekunden = int.tryParse(optionen.option('sekunden') ?? '');
+  final takt = int.tryParse(optionen.option('takt') ?? '');
+  if (sekunden == null || sekunden < 1 || takt == null || takt < 20) {
+    err.writeln('--sekunden ab 1, --takt ab 20 (Millisekunden).');
+    return exitCodeUsage;
+  }
+
+  if (queue == null || queue.isEmpty) {
+    final s = spooler();
+    try {
+      final liste = s.liste();
+      out.writeln('Drucker am Computer (für --queue den Namen in „…“):');
+      for (final zeile in messListe(liste.drucker)) {
+        out.writeln('  $zeile');
+      }
+      if (liste.drucker.isEmpty) out.writeln('  (keiner)');
+      for (final problem in liste.probleme) {
+        out.writeln('  Hinweis: $problem');
+      }
+      return 0;
+    } on SpoolerFehler catch (e) {
+      err.writeln('Liste nicht lesbar: $e');
+      return exitCodeFailed;
+    } finally {
+      s.schliesse();
+    }
+  }
+
+  final beginn = DateTime.now();
+  String zwei(int n) => n.toString().padLeft(2, '0');
+  final stempel =
+      '${beginn.year}${zwei(beginn.month)}${zwei(beginn.day)}-'
+      '${zwei(beginn.hour)}${zwei(beginn.minute)}${zwei(beginn.second)}';
+  paths.logDirectory.createSync(recursive: true);
+  final datei = File(
+    p.join(paths.logDirectory.path, 'drucker-messung-$stempel.txt'),
+  );
+  final schreiber = datei.openWrite();
+  void ausgabe(String zeile) {
+    out.writeln(zeile);
+    schreiber.writeln(zeile);
+  }
+
+  final abbruch = Completer<void>();
+  StreamSubscription<ProcessSignal>? strgC;
+  if (awaitShutdown != null) {
+    unawaited(
+      awaitShutdown().then((_) {
+        if (!abbruch.isCompleted) abbruch.complete();
+      }),
+    );
+  } else {
+    strgC = ProcessSignal.sigint.watch().listen((_) {
+      if (!abbruch.isCompleted) abbruch.complete();
+    });
+  }
+
+  ausgabe(
+    '$agentName $agentVersion · Messung „$queue“ · '
+    '${beginn.toIso8601String()} · $sekunden s, Takt $takt ms'
+    '${optionen.flag('testbon') ? ', mit Testbon' : ''}',
+  );
+  ausgabe('Strg+C beendet früher.');
+  final s = spooler();
+  try {
+    Future<void>? druck;
+    if (optionen.flag('testbon')) {
+      // Derselbe Weg wie ein Bon der Kasse: Vorprüfung, Beobachten,
+      // Löschen; das Protokoll steht wie gewohnt in connect.log.
+      final treiber = SystemDrucker(
+        queue,
+        spooler: spooler,
+        log: AgentLog(paths.logDirectory),
+        texte: texte,
+      );
+      final start = Stopwatch()..start();
+      Duration t() => uhr?.vergangen() ?? start.elapsed;
+      String ergebnis(Object e) => e is PrinterFailure
+          ? '${e.code}, mayHavePrinted ${e.mayHavePrinted}, ${e.detail}'
+          : '$e';
+      ausgabe('${messZeit(t())}  Testbon geht an die Warteschlange.');
+      druck = treiber
+          .print(Uint8List.fromList(messTestbon(beginn)))
+          .then(
+            (_) => ausgabe('${messZeit(t())}  Testbon: gedruckt.'),
+            onError: (Object e) =>
+                ausgabe('${messZeit(t())}  Testbon: ${ergebnis(e)}'),
+          );
+    }
+    await messeWarteschlange(
+      s,
+      queue,
+      ausgabe: ausgabe,
+      dauer: Duration(seconds: sekunden),
+      takt: Duration(milliseconds: takt),
+      abbruch: abbruch.future,
+      vergangen: uhr?.vergangen,
+      warte: uhr?.warte,
+    );
+    await druck;
+    ausgabe('Ende der Messung. Datei: ${datei.path}');
+    return 0;
+  } finally {
+    s.schliesse();
+    await strgC?.cancel();
+    await schreiber.close();
+  }
+}
+
 /// Wartet auf das Abschaltsignal des Betriebssystems.
 Future<void> _awaitShutdownSignal() {
   final completer = Completer<void>();
@@ -548,6 +722,10 @@ void _writeUsage(StringSink sink, ArgParser parser) {
       '(höchstens 5 min).',
     )
     ..writeln('  doctor               Diagnose ausgeben.')
+    ..writeln(
+      '  drucker-messen       Druckerwarteschlange messen (--queue, '
+      '--sekunden, --takt, --testbon).',
+    )
     ..writeln('  version              Version ausgeben.')
     ..writeln()
     ..writeln('Optionen:')

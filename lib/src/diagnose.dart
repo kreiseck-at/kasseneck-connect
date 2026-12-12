@@ -13,6 +13,8 @@ import 'package:path/path.dart' as p;
 
 import 'config/model.dart';
 import 'log/aufbewahrung.dart';
+import 'printers/registry.dart';
+import 'printers/spooler.dart';
 
 /// So viele Logzeilen liefert die Diagnose ohne Angabe (Spec 1.8).
 const int diagnoseZeilenVorgabe = 200;
@@ -77,6 +79,39 @@ Map<String, Object?> konfigurationFuerDiagnose(
   },
   'bluetoothDevices': <String>[for (final g in config.bluetoothDevices) g.name],
 };
+
+/// Die Drucker des Systems für Diagnose und `doctor` (ab 1.6.0):
+/// Warteschlange, Anschluss, Treiber, RAW-Eignung, Zustand, Zahl der Aufträge
+/// in der Warteschlange (`cJobs`) und die ID, wenn sie in Connect
+/// eingerichtet ist. Ausgeblendete (PDF, XPS, Fax …) fehlen wie in der Liste
+/// der Kasse. Ohne Spooler leer; wirft nie.
+Future<List<Map<String, Object?>>> systemDruckerFuerDiagnose(
+  PrinterRegistry registry,
+) async {
+  try {
+    final roh = await registry.systemDruckerRoh();
+    if (roh == null) return const <Map<String, Object?>>[];
+    final jobs = <String, int>{
+      for (final d in roh) d.name.toLowerCase(): d.auftraege,
+    };
+    return <Map<String, Object?>>[
+      for (final d in systemDruckerListe(roh, (await registry.list())))
+        <String, Object?>{
+          'queue': d['queue'],
+          'port': d['port'],
+          'driver': d['driver'],
+          'raw': d['raw'],
+          'state': d['state'],
+          'jobs': jobs['${d['queue']}'.toLowerCase()] ?? 0,
+          'configuredId': d['configuredId'],
+        },
+    ];
+  } on Object catch (e) {
+    return <Map<String, Object?>>[
+      <String, Object?>{'error': '$e'},
+    ];
+  }
+}
 
 /// Die letzten [anzahl] Zeilen des Logs in [verzeichnis] (älteste zuerst):
 /// aus `connect.log`, reicht das nicht, davor aus dem jüngsten Archiv.

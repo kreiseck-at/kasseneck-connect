@@ -11,6 +11,8 @@ import 'driver.dart';
 import 'epos.dart';
 import 'kennung.dart';
 import 'lage.dart';
+import 'spooler.dart';
+import 'system_drucker.dart';
 import 'tcp9100.dart';
 import 'zustand.dart';
 
@@ -45,8 +47,12 @@ class PrinterRegistry {
     SocketConnector? verbinden,
     HttpVerbinder? eposVerbinden,
     this.bewieseneModelle = bewiesen.bewieseneModelle,
+    this.spooler,
+    Laeufer? spoolerLauf,
+    this.systemTexte = SystemTexte.windows,
   }) : _verbinden = verbinden,
        _eposVerbinden = eposVerbinden,
+       _spoolerLauf = spoolerLauf,
        _log = log,
        _events = events,
        _random = random ?? Random.secure(),
@@ -69,6 +75,18 @@ class PrinterRegistry {
 
   /// Zeitlimit einer Zustandsabfrage.
   final Duration probeTimeout;
+
+  /// Der Spooler des Systems für Systemdrucker (`kind: system`); `null`
+  /// ohne Angabe. Den echten (`standardSpooler`) geben nur Programmstart und
+  /// `doctor` vor, Tests eine Attrappe.
+  final SpoolerFabrik? spooler;
+
+  /// Die Sätze der Systemdrucker an die Kasse (nach dem Betriebssystem des
+  /// Agenten).
+  final SystemTexte systemTexte;
+
+  /// Wo die Spooler-Aufrufe laufen (Vorgabe: eigener Isolate).
+  final Laeufer? _spoolerLauf;
 
   final Map<String, PrinterState> _states = <String, PrinterState>{};
 
@@ -126,7 +144,8 @@ class PrinterRegistry {
   ///
   /// Ist [printer].id leer, vergibt der Agent eine neue ID — die Kasse denkt
   /// sich keine IDs aus. Zeigt dabei schon ein Drucker auf dieselbe Adresse
-  /// (`host:port`), wird **dieser** aktualisiert statt ein zweiter angelegt:
+  /// (`host:port`, bei einem Systemdrucker dieselbe Warteschlange ohne
+  /// Groß-/Kleinschreibung), wird **dieser** aktualisiert statt ein zweiter angelegt:
   /// die Kasse schickt beim erneuten Einrichten denselben Drucker noch einmal,
   /// und zwei Einträge auf ein Gerät hießen jeden Bon doppelt. Wer wirklich
   /// zwei Einträge auf eine Adresse will, gibt eine ID mit — dann greift die
@@ -213,19 +232,34 @@ class PrinterRegistry {
       // Ob das Gerät `GS I` beantwortet, ändert eine Umbenennung nicht.
       idQueryUnansweredAt: kennung ? alt.idQueryUnansweredAt : null,
       idQueryMissedAt: kennung ? alt.idQueryMissedAt : null,
+      queue: neu.queue,
       extras: alt.extras,
     );
   }
 
-  static bool _gleicheAdresse(PrinterConfig a, PrinterConfig b) =>
-      a.host.toLowerCase() == b.host.toLowerCase() &&
-      a.port == b.port &&
-      a.kind == b.kind;
+  /// Ob [a] und [b] dasselbe Gerät meinen: gleiche Art und Adresse; bei einem
+  /// Systemdrucker gleiche Warteschlange ohne Groß-/Kleinschreibung (Windows
+  /// unterscheidet sie bei Druckernamen nicht). Ohne die Ausnahme träfe jeder
+  /// Systemdrucker (`host ""`, `port 0`) den ersten.
+  static bool _gleicheAdresse(PrinterConfig a, PrinterConfig b) {
+    if (a.kind != b.kind) return false;
+    if (a.kind == PrinterKind.system) {
+      return gleicheWarteschlange(a.queue, b.queue);
+    }
+    return a.host.toLowerCase() == b.host.toLowerCase() && a.port == b.port;
+  }
 
   /// ID des Druckers an derselben Adresse — sonst eine frische.
   String _idForAddress(List<PrinterConfig> printers, PrinterConfig wanted) {
+    if (wanted.kind == PrinterKind.system) {
+      for (final printer in printers) {
+        if (_gleicheAdresse(printer, wanted)) return printer.id;
+      }
+      return newId();
+    }
     final host = wanted.host.toLowerCase();
     for (final printer in printers) {
+      if (printer.kind == PrinterKind.system) continue;
       if (printer.host.toLowerCase() == host && printer.port == wanted.port) {
         return printer.id;
       }
@@ -288,7 +322,38 @@ class PrinterRegistry {
           devid: printer.devid ?? defaultEposDevid,
           verbinden: _eposVerbinden,
         );
+      case PrinterKind.system:
+        // Den Schalter liest der Treiber bei jedem Druck und jeder Abfrage
+        // selbst: die Warteschlange kennt einen Weg ohne Vorprüfung.
+        return SystemDrucker(
+          printer.queue ?? '',
+          spooler: spooler,
+          aktiv: () async => (await store.load()).aktiv(Neuerung.systemDrucker),
+          log: _log,
+          lauf: _spoolerLauf,
+          texte: systemTexte,
+        );
     }
+  }
+
+  /// Die Drucker des Systems für `GET /v1/printers/system` (gefiltert,
+  /// sortiert, mit `configuredId`); `null` ohne Spooler. Was nicht lesbar war,
+  /// steht im Log; ein einzelner Drucker bringt die Liste nie zu Fall.
+  Future<List<Map<String, Object?>>?> systemDrucker() async {
+    final roh = await systemDruckerRoh();
+    if (roh == null) return null;
+    return systemDruckerListe(roh, (await store.load()).printers);
+  }
+
+  /// Die Drucker des Systems ungefiltert (Diagnose); `null` ohne Spooler.
+  Future<List<SpoolerDrucker>?> systemDruckerRoh() async {
+    final fabrik = spooler;
+    if (fabrik == null) return null;
+    final liste = await spoolerListeImIsolat(fabrik, lauf: _spoolerLauf);
+    for (final problem in liste.probleme) {
+      _log?.warn('Systemdrucker: $problem');
+    }
+    return liste.drucker;
   }
 
   /// Treiber zu einer ID oder `null`, wenn der Drucker unbekannt ist.

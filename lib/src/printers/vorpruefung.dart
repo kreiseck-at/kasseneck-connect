@@ -158,6 +158,11 @@ class DruckVorpruefung {
     PrinterConfig drucker,
     AgentConfig config,
   ) async {
+    // Systemdrucker: keine MAC, keine Seriennummer, kein DLE EOT. Die
+    // Windows-Warteschlange prüft der Treiber selbst, unmittelbar vor dem
+    // Senden im selben Isolate (Schritt 1 der Spec) – so gilt sie auch auf
+    // dem Weg ohne Vorprüfung, und zwischen Prüfung und Senden liegt nichts.
+    if (drucker.kind == PrinterKind.system) return DruckFreigabe(drucker);
     final kennungSchalter = config.aktiv(Neuerung.druckerKennung);
     final statusAn = config.aktiv(Neuerung.druckerStatus);
     if (!kennungSchalter && !statusAn) return DruckFreigabe(drucker);
@@ -278,6 +283,7 @@ class DruckVorpruefung {
           );
         }
       case PrinterKind.epos:
+      case PrinterKind.system:
         // Nie bewiesen (siehe registry.pruefbar): hierher kommt keiner.
         break;
     }

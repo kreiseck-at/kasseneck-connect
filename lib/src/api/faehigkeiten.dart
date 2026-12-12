@@ -24,7 +24,11 @@ enum Faehigkeit {
   diagnose('diagnosis', <Neuerung>[]),
 
   /// `POST /v1/restart`.
-  neustart('restart', <Neuerung>[]);
+  neustart('restart', <Neuerung>[]),
+
+  /// `kind: system`, `GET /v1/printers/system`, `raw_unsupported` (ab 1.6.0).
+  /// Stufe 1 nur unter Windows; der Agent schließt sie nur dort an.
+  systemDrucker('system_printers', <Neuerung>[Neuerung.systemDrucker]);
 
   const Faehigkeit(this.wireName, this.neuerungen);
 

@@ -173,9 +173,15 @@ class DruckerStatusDienst {
       runden++;
       final jetzt = _clock();
       await Future.wait(
-        // Nur bewiesene Modelle: jeder andere Drucker sieht von Connect außer
-        // den Bons nichts, wie bis 1.4.2.
-        config.printers.where(registry.pruefbar).map((drucker) async {
+        // Nur bewiesene Modelle und Systemdrucker: jeder andere Drucker sieht
+        // von Connect außer den Bons nichts, wie bis 1.4.2.
+        config.printers.where(_imTakt).map((drucker) async {
+          // Systemdrucker: nur der Zustand der Windows-Warteschlange, kein
+          // DLE EOT, keine Suche nach dauerndem Verfehlen.
+          if (drucker.kind == PrinterKind.system) {
+            await queue.exclusive(drucker.id, () => _systemZustand(drucker));
+            return;
+          }
           // Ein Bon aus diesem Prozess druckt womöglich noch: der Drucker war
           // eben erreichbar, und eine Abfrage jetzt bewiese nichts.
           if (registry.lagen.vorhanden(drucker.id)?.druckt(jetzt) ?? false) {
@@ -196,6 +202,29 @@ class DruckerStatusDienst {
       // Der Takt ist ein Zusatz; ein Fehler darin hält nichts auf.
       _log?.warn('Statustakt: $e');
     }
+  }
+
+  /// Im Takt: bewiesene Modelle und Systemdrucker (der nur über `status()`).
+  bool _imTakt(PrinterConfig drucker) =>
+      drucker.kind == PrinterKind.system || registry.pruefbar(drucker);
+
+  /// Zustand eines Systemdruckers über `status()` – ohne die Wiederholung von
+  /// [_nurErreichbar] nach einer eben gelungenen Abfrage: die gilt einem
+  /// Netzwerkdrucker, der seine Verbindung langsam freigibt.
+  Future<bool> _systemZustand(PrinterConfig drucker) async {
+    final PrinterState zustand;
+    try {
+      zustand = await registry
+          .driverFor(drucker)
+          .status(timeout: budget)
+          .timeout(budget, onTimeout: () => PrinterState.unknown);
+    } on Object catch (e) {
+      _log?.warn('Zustand von ${drucker.id} nicht ermittelbar: $e');
+      registry.noteState(drucker.id, PrinterState.unknown);
+      return false;
+    }
+    registry.noteState(drucker.id, zustand);
+    return zustand == PrinterState.online;
   }
 
   void _zaehle(String id, bool erreichbar) {
@@ -229,7 +258,9 @@ class DruckerStatusDienst {
     final config = await registry.store.load();
     final gefunden = drucker;
     await queue.exclusive<void>(id, () async {
-      if (registry.pruefbar(gefunden)) {
+      if (gefunden.kind == PrinterKind.system) {
+        await _systemZustand(gefunden);
+      } else if (registry.pruefbar(gefunden)) {
         await _abfragen(gefunden, config);
       } else {
         await _nurErreichbar(gefunden);
@@ -311,6 +342,8 @@ class DruckerStatusDienst {
       case PrinterKind.epos:
         // Kein ePOS-Modell ist bewiesen (das Modell kommt nie über GS I 67).
         return _nurErreichbar(drucker);
+      case PrinterKind.system:
+        return _systemZustand(drucker);
     }
   }
 

@@ -55,6 +55,8 @@ class DruckerErkennung {
     PrinterConfig drucker, {
     bool mitGsI = true,
   }) async {
+    // Ein Systemdrucker hat keine Adresse im Netz: nichts zu fragen.
+    if (drucker.kind == PrinterKind.system) return ErkannteKennung.keine;
     final fund = _funde?.unter(drucker.host, drucker.port);
     var model = fund?.model;
     var modelQuelle = model == null ? null : KennungsQuelle.mdns;
@@ -191,7 +193,7 @@ class Kennungspflege {
   }
 
   static bool _unvollstaendig(PrinterConfig drucker) =>
-      !drucker.hatKennung ||
+      (drucker.kind != PrinterKind.system && !drucker.hatKennung) ||
       (drucker.kind == PrinterKind.tcp9100 &&
           drucker.modelSource != KennungsQuelle.escpos);
 
@@ -271,6 +273,7 @@ class Kennungspflege {
         mac: normalizeMac(erkannt.mac),
         identifiedAt: jetzt,
         identitySource: KennungsQuelle.escpos,
+        queue: aktuell.queue,
         // Ein anderes Gerät: ob es auf DLE EOT antwortet, zeigt sich neu.
         extras: aktuell.extras,
       );
@@ -314,7 +317,8 @@ class Kennungspflege {
       final config = await store.load();
       if (!config.aktiv(Neuerung.druckerKennung)) return;
       final drucker = _finde(config, id);
-      if (drucker == null) return;
+      // Ein Systemdrucker hat keine Adresse im Netz: kein GS I, kein ARP.
+      if (drucker == null || drucker.kind == PrinterKind.system) return;
       final lage = lagen.von(id);
       if (!sofort) {
         if (!_unvollstaendig(drucker)) return;

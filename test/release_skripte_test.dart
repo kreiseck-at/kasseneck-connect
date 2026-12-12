@@ -355,11 +355,37 @@ done''');
       gestapelt = u.steuerdatei('gestapelt');
 
       pruefAttrappen();
+      // `release view <tag>`: ohne Steuerdatei gibt es das Release nicht; mit
+      // `vorab.txt` gibt es es, und der Inhalt ist `isPrerelease`; mit
+      // `--json assets` seine Dateien (`dateien-vorab.txt`).
+      // `release view --json assets` ohne Tag: die Dateien des neuesten
+      // Releases (`dateien-neuestes.txt`).
+      // `api …/releases/latest`: das neueste Release (`neuestes.txt`).
       _attrappe(u.bin, 'gh', r'''
 case "$1 $2" in
-  "release view") exit 1 ;;
+  "release view")
+    if [ "$3" = "--repo" ]; then
+      cat "$STEUER/dateien-neuestes.txt" 2>/dev/null; exit 0
+    fi
+    [ -f "$STEUER/vorab.txt" ] || exit 1
+    case "$*" in
+      *assets*) cat "$STEUER/dateien-vorab.txt" 2>/dev/null ;;
+      *) cat "$STEUER/vorab.txt" ;;
+    esac
+    exit 0 ;;
+  "api repos/kreiseck-at/kasseneck-connect/releases/latest")
+    cat "$STEUER/neuestes.txt" 2>/dev/null || echo v1.5.0; exit 0 ;;
   *) exit 0 ;;
 esac''');
+      // git: der Stand, aus dem gebaut wurde, und ob er gepusht ist
+      // (`gepusht.txt`: die Zweige auf GitHub, die ihn enthalten).
+      _attrappe(u.bin, 'git', r'''
+case "$1 $2" in
+  "rev-parse HEAD") echo 0123456789abcdef0123456789abcdef01234567 ;;
+  "branch -r") cat "$STEUER/gepusht.txt" 2>/dev/null ;;
+esac
+exit 0''');
+      u.steuerdatei('gepusht.txt').writeAsStringSync('  origin/feature/x\n');
       _attrappe(u.bin, 'xcrun', r'''
 if [ "$1 $2" = "stapler validate" ]; then
   [ -f "$STEUER/gestapelt" ] && exit 0
@@ -376,11 +402,15 @@ exit "$code"''');
       u.steuerdatei('spctl.txt').writeAsStringSync(_spctlEcht);
     });
 
-    Future<ProcessResult> release({bool probe = false}) => Process.run(
+    Future<ProcessResult> release({
+      bool probe = false,
+      List<String> optionen = const <String>[],
+    }) => Process.run(
       'bash',
       <String>[
         p.join(kopie.path, 'tool', 'release.sh'),
         if (probe) '--dry-run',
+        ...optionen,
       ],
       environment: u.umgebung,
       includeParentEnvironment: false,
@@ -503,6 +533,146 @@ exit "$code"''');
         expect(hochgeladen(), isTrue);
       },
     );
+
+    String upload() =>
+        u.aufrufe.singleWhere((zeile) => zeile.startsWith('gh release create'));
+
+    test('ohne --vorab ein gewöhnliches Release (wird das neueste)', () async {
+      gestapelt.createSync();
+      final r = await release();
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(upload(), isNot(contains('--prerelease')));
+      expect(upload(), isNot(contains('--latest=false')));
+    });
+
+    test('--vorab: Vorab-Release, nie das neueste; nennt die direkten Links '
+        'und prüft, dass das neueste Release bleibt', () async {
+      gestapelt.createSync();
+      final r = await release(optionen: <String>['--vorab']);
+      expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
+      expect(upload(), contains('--prerelease'));
+      expect(upload(), contains('--latest=false'));
+      // Der Tag zeigt auf den gebauten Stand, nicht auf main (der PR ist
+      // noch offen).
+      expect(
+        upload(),
+        contains('--target 0123456789abcdef0123456789abcdef01234567'),
+      );
+      expect(
+        '${r.stdout}',
+        contains(
+          'https://github.com/kreiseck-at/kasseneck-connect/releases/download/'
+          'v$version/KasseneckConnect-macos-arm64.pkg',
+        ),
+      );
+      expect('${r.stdout}', isNot(contains('download/v$version/latest.json')));
+      expect('${r.stdout}', contains('Das neueste Release bleibt v1.5.0'));
+      expect(
+        u.aufrufe,
+        contains(
+          'gh api repos/kreiseck-at/kasseneck-connect/releases/latest '
+          '--jq .tag_name',
+        ),
+      );
+    });
+
+    test('--vorab mit einem Stand, der nicht auf GitHub liegt: Abbruch, '
+        'nichts hochgeladen', () async {
+      gestapelt.createSync();
+      u.steuerdatei('gepusht.txt').writeAsStringSync('');
+      final r = await release(optionen: <String>['--vorab']);
+      expect(r.exitCode, 70, reason: '${r.stdout}\n${r.stderr}');
+      expect('${r.stderr}', contains('nicht auf GitHub'));
+      expect(hochgeladen(), isFalse);
+      expect(eingereicht(), isFalse, reason: 'nichts bei Apple eingereicht');
+    });
+
+    test(
+      'ein gewöhnliches Release setzt kein Ziel (es entsteht aus main)',
+      () async {
+        gestapelt.createSync();
+        final r = await release();
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        expect(upload(), isNot(contains('--target')));
+      },
+    );
+
+    test('--vorab, aber GitHub führt es doch als neuestes: Abbruch mit '
+        'Anleitung', () async {
+      gestapelt.createSync();
+      u.steuerdatei('neuestes.txt').writeAsStringSync('v$version\n');
+      final r = await release(optionen: <String>['--vorab']);
+      expect(r.exitCode, 70, reason: '${r.stdout}\n${r.stderr}');
+      expect('${r.stderr}', contains('bietet es allen an'));
+    });
+
+    test(
+      '--vorab im Probelauf: zeigt den Upload, lädt und fragt nichts',
+      () async {
+        gestapelt.createSync();
+        final r = await release(probe: true, optionen: <String>['--vorab']);
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        expect('${r.stdout}', contains('--prerelease --latest=false'));
+        expect(hochgeladen(), isFalse);
+      },
+    );
+
+    const dateien =
+        'KasseneckConnect-linux-x64.deb\nKasseneckConnect-macos-arm64.pkg\n'
+        'KasseneckConnect-windows-x64.exe\nlatest.json\n';
+
+    test('--freigeben: macht das Vorab-Release zum neuesten, ohne etwas '
+        'hochzuladen', () async {
+      u.steuerdatei('vorab.txt').writeAsStringSync('true\n');
+      u.steuerdatei('dateien-neuestes.txt').writeAsStringSync(dateien);
+      u.steuerdatei('dateien-vorab.txt').writeAsStringSync(dateien);
+      final r = await release(optionen: <String>['--freigeben']);
+      expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
+      expect(
+        u.aufrufe,
+        contains(
+          'gh release edit v$version --repo kreiseck-at/kasseneck-connect '
+          '--prerelease=false --latest',
+        ),
+      );
+      expect(hochgeladen(), isFalse);
+      expect(eingereicht(), isFalse);
+    });
+
+    test(
+      '--freigeben, aber dem Vorab-Release fehlt ein Installer des '
+      'neuesten: Abbruch (die Links der Kasse auf „latest“ brächen)',
+      () async {
+        u.steuerdatei('vorab.txt').writeAsStringSync('true\n');
+        u.steuerdatei('dateien-neuestes.txt').writeAsStringSync(dateien);
+        u
+            .steuerdatei('dateien-vorab.txt')
+            .writeAsStringSync(
+              'KasseneckConnect-windows-x64.exe\nlatest.json\n',
+            );
+        final r = await release(optionen: <String>['--freigeben']);
+        expect(r.exitCode, 70, reason: '${r.stdout}\n${r.stderr}');
+        expect('${r.stderr}', contains('KasseneckConnect-macos-arm64.pkg'));
+        expect('${r.stderr}', contains('KasseneckConnect-linux-x64.deb'));
+        expect(u.aufrufe.any((z) => z.startsWith('gh release edit')), isFalse);
+      },
+    );
+
+    test('--freigeben ohne Vorab-Release (fehlt oder schon freigegeben): '
+        'Abbruch', () async {
+      var r = await release(optionen: <String>['--freigeben']);
+      expect(r.exitCode, 70, reason: '${r.stderr}');
+      u.steuerdatei('vorab.txt').writeAsStringSync('false\n');
+      r = await release(optionen: <String>['--freigeben']);
+      expect(r.exitCode, 70, reason: '${r.stderr}');
+      expect('${r.stderr}', contains('kein Vorab-Release'));
+      expect(u.aufrufe.any((z) => z.startsWith('gh release edit')), isFalse);
+    });
+
+    test('--vorab und --freigeben zusammen: Abbruch mit 64', () async {
+      final r = await release(optionen: <String>['--vorab', '--freigeben']);
+      expect(r.exitCode, 64, reason: '${r.stderr}');
+    });
 
     test('ein Testbau wird nie veröffentlicht', () async {
       paket.renameSync(

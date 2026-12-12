@@ -100,6 +100,11 @@ class AgentContext {
   /// lässt das Feld weg.
   Map<String, Object?>? Function(TerminalConfig? gemerkt)? terminalZustand;
 
+  /// Die Drucker des Systems für die Diagnose (Warteschlange, Anschluss,
+  /// Treiber, RAW-Eignung, wartende Aufträge); `null`, wo es keine
+  /// Systemdrucker gibt (ab 1.6.0).
+  Future<List<Map<String, Object?>>> Function()? systemDrucker;
+
   /// Aktualisieren auf einen Klick (`/v1/update`); `null` ohne – dann gibt es
   /// die Pfade nicht und `features` nennt `update` nicht.
   ConnectUpdater? updater;

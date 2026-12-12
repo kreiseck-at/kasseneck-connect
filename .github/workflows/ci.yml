@@ -33,6 +33,112 @@ jobs:
         # Öffnen, die Variable würde ihn aushebeln.
         run: dart test --reporter expanded
 
+  windows-spooler:
+    name: Windows-Spooler
+    # Drucker am PC (kind: system) gegen den echten Spooler: Liste, RAW mit
+    # allen 256 Bytewerten, zwei Bons hintereinander, ein hängender Auftrag
+    # wird gelöscht. Kein Gerät nötig: „Generic / Text Only“ schreibt an einen
+    # Datei-Anschluss, der TCP-Anschluss zeigt ins Leere (TEST-NET-1).
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.12.1
+
+      - name: Abhängigkeiten holen
+        run: dart pub get
+
+      - name: Testdrucker einrichten
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $datei = Join-Path $env:RUNNER_TEMP 'kasseneck-bon.prn'
+          try {
+            Start-Service Spooler
+            Add-PrinterDriver -Name 'Generic / Text Only'
+            Add-PrinterPort -Name $datei
+            Add-Printer -Name 'Kasseneck Test' -DriverName 'Generic / Text Only' -PortName $datei
+          } catch {
+            # Ohne Treiber überspringen die Tests mit Grund (sichtbar).
+            Write-Output "::warning::Testdrucker nicht einrichtbar: $_"
+            exit 0
+          }
+          Add-Content $env:GITHUB_ENV 'KASSENECK_SPOOLER_DRUCKER=Kasseneck Test'
+          Add-Content $env:GITHUB_ENV "KASSENECK_SPOOLER_DATEI=$datei"
+          try {
+            Add-PrinterPort -Name 'IP_192.0.2.1' -PrinterHostAddress '192.0.2.1'
+            Add-Printer -Name 'Kasseneck Haengt' -DriverName 'Generic / Text Only' -PortName 'IP_192.0.2.1'
+            Add-Content $env:GITHUB_ENV 'KASSENECK_SPOOLER_HAENGT=Kasseneck Haengt'
+          } catch {
+            Write-Output "::warning::Warteschlange ohne Gerät nicht einrichtbar: $_"
+          }
+          Get-Printer | Format-Table Name, DriverName, PortName, PrinterStatus -AutoSize
+
+      - name: Spooler-Tests
+        run: dart test test/windows_spooler_test.dart test/system_drucker_test.dart --reporter expanded
+
+      # Eigener Schritt: dieselbe Warteschlange, nie gleichzeitig mit den
+      # Spooler-Tests oben.
+      - name: Der ganze Weg der Kasse (Agent, run)
+        run: dart test test/windows_agent_test.dart --reporter expanded
+
+  macos-cups:
+    name: macOS-CUPS
+    # Drucker am Mac (kind: system) gegen das echte CUPS: Liste, alle 256
+    # Bytewerte ohne und mit Treiber, zwei Bons hintereinander, angehaltene
+    # Warteschlange, Löschen; ein hängender Auftrag wird gelöscht und kommt
+    # auch dann nicht nach, wenn der „Drucker“ danach erreichbar ist
+    # (Gegenprobe ohne Löschen: er käme). Kein Gerät nötig: die
+    # Warteschlangen gehen an socket://127.0.0.1, den Empfänger stellt der
+    # Test.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.12.1
+
+      - name: Abhängigkeiten holen
+        run: dart pub get
+
+      - name: Test-Warteschlangen einrichten
+        run: |
+          lpinfo -m 2>/dev/null | grep -E 'sample.drv/(generic|generpcl)' || true
+          einrichten() {
+            lpadmin -p "$1" -E -v "socket://127.0.0.1:$2" -m "$3" 2>&1 \
+              || sudo lpadmin -p "$1" -E -v "socket://127.0.0.1:$2" -m "$3"
+          }
+          if einrichten Kasseneck_Test_Roh 19100 drv:///sample.drv/generic.ppd \
+            && einrichten Kasseneck_Test_Haengt 19101 drv:///sample.drv/generic.ppd \
+            && einrichten Kasseneck_Test_Treiber 19102 drv:///sample.drv/generpcl.ppd; then
+            {
+              echo 'KASSENECK_CUPS_DRUCKER=Kasseneck_Test_Roh'
+              echo 'KASSENECK_CUPS_PORT=19100'
+              echo 'KASSENECK_CUPS_HAENGT=Kasseneck_Test_Haengt'
+              echo 'KASSENECK_CUPS_HAENGT_PORT=19101'
+              echo 'KASSENECK_CUPS_TREIBER=Kasseneck_Test_Treiber'
+              echo 'KASSENECK_CUPS_TREIBER_PORT=19102'
+            } >> "$GITHUB_ENV"
+          else
+            # Ohne Warteschlangen überspringen die Tests mit Grund (sichtbar).
+            echo "::warning::Test-Warteschlangen nicht einrichtbar"
+          fi
+          lpstat -p || true
+
+      - name: CUPS-Tests
+        run: >-
+          dart test test/cups_spooler_test.dart test/cups_agent_test.dart
+          test/spooler_cups_test.dart test/system_drucker_test.dart
+          test/drucker_messung_test.dart
+          --reporter expanded
+
+      - name: Messwerkzeug gegen CUPS
+        run: |
+          dart run bin/kasseneck_connect.dart drucker-messen
+          dart run bin/kasseneck_connect.dart drucker-messen \
+            --queue Kasseneck_Test_Haengt --sekunden 12 --takt 100 --testbon
+
   build:
     name: Binary ${{ matrix.label }}
     needs: test
@@ -98,11 +204,18 @@ jobs:
         run: |
           "build/Kasseneck Connect.app"/Contents/MacOS/kasseneck-connect version
           plutil -lint "build/Kasseneck Connect.app"/Contents/Info.plist
+          # Die fertige Binary lädt libcups (FFI) und listet die Drucker.
+          "build/Kasseneck Connect.app"/Contents/MacOS/kasseneck-connect drucker-messen
 
       - name: Ergebnis prüfen (Windows)
         if: matrix.script == 'windows'
         shell: pwsh
-        run: .\build\kasseneck-connect-windows-x64.exe version
+        # Dazu: die fertige Binary lädt winspool (FFI) und listet die Drucker.
+        run: |
+          .\build\kasseneck-connect-windows-x64.exe version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\build\kasseneck-connect-windows-x64.exe drucker-messen
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Artefakte hochladen
         uses: actions/upload-artifact@v4

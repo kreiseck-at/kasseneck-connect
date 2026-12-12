@@ -25,6 +25,7 @@ import 'config/installation.dart';
 import 'config/model.dart';
 import 'config/neuerungen.dart';
 import 'config/store.dart';
+import 'diagnose.dart' show systemDruckerFuerDiagnose;
 import 'downloads.dart';
 import 'events/bus.dart';
 import 'log/logger.dart';
@@ -38,7 +39,9 @@ import 'printers/erkennung.dart';
 import 'printers/funde.dart';
 import 'printers/queue.dart';
 import 'printers/registry.dart';
+import 'printers/spooler.dart' show SpoolerFabrik;
 import 'printers/statustakt.dart';
+import 'printers/system_drucker.dart' show SystemTexte;
 import 'printers/tcp9100.dart' show SocketConnector;
 import 'printers/vorpruefung.dart';
 import 'printers/wiederfinden.dart';
@@ -114,7 +117,12 @@ class Agent {
     SocketConnector? geraeteVerbindung,
     TcpProbe? geraeteProbe,
     List<BewiesenesModell> bewieseneModelle = bewiesen.bewieseneModelle,
+    SpoolerFabrik? spooler,
   }) : _clock = clock ?? DateTime.now,
+       // Den Spooler des Systems gibt nur der Programmstart vor (`run`):
+       // ohne Angabe gibt es keine Systemdrucker, und kein Test fragt die
+       // echte Druckerwarteschlange.
+       _spooler = spooler,
        _bewieseneModelle = bewieseneModelle,
        _neustart = neustart,
        _geraeteProbe = geraeteProbe ?? tcpReachable,
@@ -191,6 +199,10 @@ class Agent {
 
   /// Die im Gerätetest bewiesenen Druckermodelle (Tests geben eigene vor).
   final List<BewiesenesModell> _bewieseneModelle;
+
+  /// Der Spooler für Systemdrucker (`kind: system`); `null`, wo es keinen
+  /// gibt. Tests geben eine Attrappe vor.
+  final SpoolerFabrik? _spooler;
 
   /// Zugang zum Bluetooth-Hilfsprogramm; ohne ihn der dieses Rechners
   /// ([platformBluetoothHelper]). [stop] beendet ihn – auch einen
@@ -320,7 +332,14 @@ class Agent {
           events: bus,
           verbinden: _geraeteVerbindung,
           bewieseneModelle: _bewieseneModelle,
+          spooler: _spooler,
+          systemTexte: SystemTexte.fuer(_betriebssystem),
         );
+    // Systemdrucker gibt es unter Windows und macOS (Fähigkeit
+    // `system_printers`); sonst ist `system` eine unbekannte Anbindung.
+    final systemDrucker =
+        (_betriebssystem == 'windows' || _betriebssystem == 'macos') &&
+        registry.spooler != null;
     final queue =
         _queue ??
         PrintQueue(registry: registry, events: bus, log: log, clock: _clock);
@@ -493,6 +512,9 @@ class Agent {
       ..terminalZustand = warmhalter.statusFeld
       ..vorgaenge = vorgaenge
       ..neustart = _neustart
+      ..systemDrucker = systemDrucker
+          ? () => systemDruckerFuerDiagnose(registry)
+          : null
       ..faehigkeiten.addAll(<Faehigkeit>{
         Faehigkeit.identitaet,
         Faehigkeit.druckerStatus,
@@ -500,6 +522,7 @@ class Agent {
         Faehigkeit.betriebSperre,
         Faehigkeit.diagnose,
         if (_neustart != null) Faehigkeit.neustart,
+        if (systemDrucker) Faehigkeit.systemDrucker,
       });
     _warmhalter = warmhalter..startAus(await store.load());
     _routes = <RouteRegistrar>[
@@ -521,6 +544,7 @@ class Agent {
         status: status,
         wiederfinder: wiederfinder,
         discovery: discovery,
+        systemDrucker: systemDrucker,
       ),
       bluetoothRoutes(bridge: bluetooth),
       updateRoutes(),

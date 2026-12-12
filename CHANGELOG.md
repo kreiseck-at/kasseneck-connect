@@ -5,6 +5,82 @@ Alle nennenswerten Änderungen an Kasseneck Connect. Die Versionsnummer folgt
 `lib/src/version.dart` und wird über `GET /v1/status` sowie im Update-Feed
 gemeldet.
 
+## 1.6.0 — noch nicht veröffentlicht
+
+USB-Bondrucker am Windows-PC und am Mac über die Druckerwarteschlange des
+Systems (Windows-Spooler, CUPS). Ein doppelter Bon ist schlimmer als ein
+fehlender: Connect löscht jeden gescheiterten eigenen Auftrag aus der
+Warteschlange, damit ihn das System nicht nach dem Einschalten druckt.
+
+- **Neue Anbindung `kind: "system"`** mit `queue` (Name der Windows-
+  Warteschlange, 1 bis 256 Zeichen, ohne Steuerzeichen) statt `host`/`port`.
+  Nur mit der Fähigkeit `system_printers`, die es unter Windows und macOS
+  gibt; sonst ist `system` eine unbekannte Anbindung wie bis 1.5.0.
+- **`GET /v1/printers/system`:** die Drucker des PCs (Warteschlange, Anschluss,
+  Treiber, Standard, `likelyReceipt`, `raw`, `state`, `configuredId`) ohne
+  PDF, XPS, OneNote, Fax und Datei-Anschlüsse; vermutliche Bondrucker zuerst.
+  Abgeschaltet oder unter Linux 404 wie ein unbekannter Pfad.
+- **Druck:** RAW über `winspool.drv` (FFI, eigener Isolate), Dokumentname
+  immer „Kasseneck Bon“. Vor dem ersten Byte prüft Connect die Warteschlange:
+  fehlt, angehalten, offline, Papier leer, Deckel offen oder noch wartende
+  Aufträge – dann kein Byte und `printer_offline`, `paper_out`, `cover_open`
+  bzw. `printer_not_ready`. Danach beobachtet Connect den Auftrag alle 150 ms
+  bis 1,5 s vor dem Zeitlimit; Fehlerstatus oder Zeit um: der Auftrag wird
+  gelöscht. `mayHavePrinted: false` nur, wenn er nachweislich gelöscht ist und
+  nie gedruckt hat; sonst `true`. Kein zweiter Versuch aus der Warteschlange
+  von Connect – die Windows-Warteschlange hält und wiederholt selbst.
+- **macOS über CUPS:** `libcups` über FFI, Rohdaten als
+  `application/vnd.cups-raw` an jedem Treiber vorbei (alle 256 Bytewerte
+  unverändert, in der CI gegen das echte CUPS geprüft). Die Zustände von CUPS
+  werden in dieselben Bits übersetzt; die Liste zeigt den Anzeigenamen des
+  Mac, als Anschluss nur die Art (`USB`, `socket` …), nie Adresse oder
+  Seriennummer. Ein vom Gerät gemeldetes `offline` sperrt nicht (CUPS lässt es
+  nach dem Ausstecken stehen, bis der nächste Auftrag läuft); die Kasse sieht
+  `offline` nur, solange ein Auftrag läuft, denn im Leerlauf ist die Meldung
+  von einem früheren Auftrag. Ein Auftrag, den CUPS nicht mehr kennt, gilt als unklar, nie
+  als gedruckt. Ist der Drucker nicht erreichbar, meldet CUPS den Auftrag
+  trotzdem als laufend: dann `mayHavePrinted: true`, bis die Messung am Gerät
+  Genaueres zeigt. Die Sätze nennen den Mac und „Drucker & Scanner“ statt
+  Windows.
+- **Eigener Bon noch im Löschen:** hängt der Anschluss, bleibt ein gelöschter
+  Bon eine Weile im Zustand DELETING (Windows-CI: `0x2014`). Der nächste Bon
+  wartet weiter (`printer_not_ready`), aber mit eigenem Satz: „Der letzte Bon
+  wird in der Windows-Druckerwarteschlange noch abgebrochen. Drucker
+  einschalten oder kurz warten, dann erneut drucken.“
+- **Vorab-Release für einen Pilot:** `tool/release.sh --vorab` (GitHub
+  „Pre-release“, nie das neueste; kein Connect bietet es an; der Tag zeigt
+  auf den gebauten, gepushten Stand) und `tool/release.sh --freigeben` (nur
+  mit jeder Datei des bisher neuesten Releases).
+- **Messwerkzeug `drucker-messen`:** ohne `--queue` die Drucker des Computers,
+  mit `--queue` schreibt es jede Änderung an Warteschlange und Aufträgen (Bits
+  mit Namen, Rohwerte von CUPS) mit Zeit auf den Bildschirm und nach
+  `logs/drucker-messung-<Zeit>.txt`; `--testbon` druckt dabei einen kurzen
+  Testbon auf demselben Weg wie die Kasse.
+- **Neuer Fehlercode `raw_unsupported`:** der Windows-Treiber nimmt keine
+  Bon-Daten an (v4-/XPS-Treiber). Kein Byte gesendet.
+- **Für Systemdrucker entfällt** Kennung (GS I, ARP), Wiederfinden,
+  Papier/Deckel über `DLE EOT` und das Warten auf das Ende der Verbindung. Der
+  Statustakt fragt nur den Zustand der Warteschlange.
+- **Not-Aus:** `disabledFeatures: ["system_printers"]` – die Fähigkeit
+  verschwindet, die Liste antwortet 404, ein eingerichteter Systemdrucker
+  meldet `printer_offline` mit „USB-Druck ist in Kasseneck Connect
+  abgeschaltet.“
+- **Downgrade auf 1.5.0:** 1.5.0 liest einen Systemdrucker als `tcp9100` ohne
+  Adresse (er druckt dort nicht) und behält `queue` als unbekanntes Feld. 1.6.0
+  heilt ihn danach wieder zu `system`.
+- **Diagnose und `doctor`** zeigen die Warteschlange je Drucker und die Drucker
+  am PC (Anschluss, Treiber, RAW, Aufträge in der Warteschlange).
+- Zwei Punkte über die Spec hinaus: Scheitert das Schreiben nach dem ersten
+  Byte, gilt dieselbe Regel wie nach dem Zeitlimit (löschen, `false` nur ohne
+  Druck). Und gezählt werden nur Aufträge, die noch nicht gedruckt sind
+  (`EnumJobsW`) – ein eben gedruckter Bon steht in Windows noch einen
+  Augenblick in der Warteschlange und hielte sonst den nächsten auf. Ein halb
+  geschriebenes Dokument verwirft Connect mit `AbortPrinter`, nie mit
+  `EndDocPrinter`.
+- **Status-Bits noch nicht am Gerät gemessen:** die Auslegung folgt der
+  Dokumentation von Windows und CUPS; Messung (`drucker-messen`) und Abnahme
+  am Windows-PC und am Mac mit USB-Bondrucker kommen vor der Veröffentlichung.
+
 ## 1.5.0 — 2026-11-13
 
 Grundsatz: nie schlechter als 1.4.2 – „es darf nicht kaputt gehen“ geht vor

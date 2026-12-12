@@ -9,8 +9,10 @@ import 'bluetooth/helper.dart';
 import 'config/model.dart';
 import 'config/paths.dart';
 import 'config/store.dart';
+import 'diagnose.dart' show systemDruckerFuerDiagnose;
 import 'log/logger.dart';
 import 'printers/registry.dart';
+import 'printers/system_drucker.dart' show standardSpooler;
 import 'process_runner.dart';
 import 'tls/certificates.dart';
 import 'tls/trust.dart';
@@ -90,6 +92,7 @@ class DoctorReport {
     this.bluetoothHelper,
     this.tls,
     this.abgeschaltet = const <String>[],
+    this.systemDrucker,
   });
 
   final String version;
@@ -127,6 +130,10 @@ class DoctorReport {
 
   /// Abgeschaltete Neuerungen (`disabledFeatures` in der `config.json`).
   final List<String> abgeschaltet;
+
+  /// Drucker des Systems (Windows) wie in der Diagnose; `null` außerhalb von
+  /// Windows.
+  final List<Map<String, Object?>>? systemDrucker;
 
   bool get paired => tokenCount > 0;
 
@@ -166,6 +173,7 @@ Future<DoctorReport> collectDoctorReport({
   Map<String, String>? environment,
   ProcessRunner? runProcess,
   ProcessStarter? startProcess,
+  Future<List<Map<String, Object?>>?> Function()? systemDrucker,
 }) async {
   final store = ConfigStore(paths);
   final config = await store.load();
@@ -186,9 +194,26 @@ Future<DoctorReport> collectDoctorReport({
       () => PrinterRegistry(
         store: store,
         log: AgentLog(paths.logDirectory, minimumLevel: LogLevel.error),
+        // Wie unten: ein vorgegebenes Betriebssystem kommt nur aus Tests.
+        spooler: operatingSystem == null ? standardSpooler() : null,
       ).summaries(probe: true);
 
   final os = operatingSystem ?? Platform.operatingSystem;
+  final systemListe =
+      systemDrucker ??
+      () async {
+        // Ein vorgegebenes Betriebssystem kommt nur aus Tests: die fragen
+        // nie die echte Warteschlange, nur über [systemDrucker].
+        if (operatingSystem != null) return null;
+        if (os != 'windows' && os != 'macos') return null;
+        final registry = PrinterRegistry(
+          store: store,
+          log: AgentLog(paths.logDirectory, minimumLevel: LogLevel.error),
+          spooler: standardSpooler(),
+        );
+        if (registry.spooler == null) return null;
+        return systemDruckerFuerDiagnose(registry);
+      };
   final tls = os == 'macos'
       ? await _inspectTls(
           paths,
@@ -220,6 +245,7 @@ Future<DoctorReport> collectDoctorReport({
       executable: executable,
     ),
     tls: tls,
+    systemDrucker: await systemListe(),
   );
 }
 
@@ -348,9 +374,36 @@ String formatDoctorReport(DoctorReport report) {
     buffer.writeln('  keine eingetragen');
   } else {
     for (final printer in report.printers) {
+      final ort = printer['kind'] == PrinterKind.system.wireName
+          ? 'Warteschlange „${printer['queue']}“'
+          : '${printer['host']}:${printer['port']}';
       buffer.writeln(
-        '  ${printer['name']}  (${printer['kind']} '
-        '${printer['host']}:${printer['port']})  — ${printer['state']}',
+        '  ${printer['name']}  (${printer['kind']} $ort)  — '
+        '${printer['state']}',
+      );
+    }
+  }
+  if (report.systemDrucker case final liste?) {
+    buffer
+      ..writeln()
+      ..writeln('Drucker am PC');
+    if (liste.isEmpty) {
+      buffer.writeln(
+        report.operatingSystem == 'macos'
+            ? '  keine – ist der Bondrucker unter „Drucker & Scanner“ '
+                  'hinzugefügt?'
+            : '  keine – ist der Windows-Treiber des Bondruckers installiert?',
+      );
+    }
+    for (final d in liste) {
+      if (d['error'] != null) {
+        buffer.writeln('  nicht lesbar: ${d['error']}');
+        continue;
+      }
+      buffer.writeln(
+        '  ${d['queue']}  (Anschluss ${d['port']}, Treiber ${d['driver']}, '
+        'RAW ${d['raw']}, ${d['jobs']} Aufträge)  — ${d['state']}'
+        '${d['configuredId'] == null ? '' : '  eingerichtet'}',
       );
     }
   }

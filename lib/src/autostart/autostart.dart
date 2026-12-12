@@ -4,13 +4,15 @@ import '../config/paths.dart';
 import '../process_runner.dart';
 import 'linux.dart';
 import 'macos.dart';
+import 'warte_auf_agent.dart';
 import 'windows.dart';
 
-/// Bezeichner des Autostart-Eintrags (macOS-Label, Windows-Aufgabenname,
+/// Bezeichner des Autostart-Eintrags (macOS-Label, Windows-Eintrag,
 /// systemd-Unit leiten sich davon ab).
 const String autostartLabel = 'at.kasseneck.connect';
 
-/// Name der Aufgabe in der Windows-Aufgabenplanung.
+/// Name des Autostart-Eintrags unter Windows (Run-Schlüssel; bis 1.6.0 Aufgabe
+/// in der Aufgabenplanung).
 const String autostartTaskName = 'Kasseneck Connect';
 
 /// Name der systemd-Unit unter Linux.
@@ -84,7 +86,12 @@ Autostart autostartForPlatform({
         runProcess: runner,
       );
     case 'windows':
-      return WindowsAutostart(executable: binary, runProcess: runner);
+      return WindowsAutostart(
+        executable: binary,
+        runProcess: runner,
+        // Im Test läuft kein Agent, auf den zu warten wäre.
+        agentAntwortet: runProcess == null ? warteAufAgent : null,
+      );
     default:
       return LinuxAutostart(
         environment: env,

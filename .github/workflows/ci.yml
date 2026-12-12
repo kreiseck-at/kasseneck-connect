@@ -83,6 +83,28 @@ jobs:
       - name: Der ganze Weg der Kasse (Agent, run)
         run: dart test test/windows_agent_test.dart --reporter expanded
 
+  windows-installer:
+    name: Windows-Installer ohne Administratorrechte
+    # Wie beim Kunden: ein gewöhnlicher Benutzer installiert, danach muss der
+    # Agent laufen und bei der nächsten Anmeldung wiederkommen.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.12.1
+
+      - name: Binary und Installer bauen
+        shell: pwsh
+        run: tool\build_windows.ps1
+
+      - name: Als gewöhnlicher Benutzer installieren
+        shell: powershell
+        run: |
+          $datei = Get-ChildItem build\KasseneckConnect-*-windows-x64.exe | Select-Object -First 1
+          if (-not $datei) { throw 'Kein Installer gebaut (Inno Setup fehlt).' }
+          .\tool\ci\windows_installer_test.ps1 -Installer $datei.FullName
+
   macos-cups:
     name: macOS-CUPS
     # Drucker am Mac (kind: system) gegen das echte CUPS: Liste, alle 256

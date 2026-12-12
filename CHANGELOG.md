@@ -5,7 +5,32 @@ Alle nennenswerten Änderungen an Kasseneck Connect. Die Versionsnummer folgt
 `lib/src/version.dart` und wird über `GET /v1/status` sowie im Update-Feed
 gemeldet.
 
-## 1.6.0 — noch nicht veröffentlicht
+## 1.6.1 — noch nicht veröffentlicht
+
+Windows: Connect startet nach der Installation von selbst, ohne
+Administratorrechte und ohne schwarzes Fenster.
+
+- **Autostart ohne Administratorrechte.** Bis 1.6.0 legte der Installer eine
+  Aufgabe „Bei Anmeldung“ an. Das darf unter Windows nur ein Administrator
+  (`schtasks`: „Zugriff verweigert“); bei allen anderen lief Connect nach der
+  Installation nicht. Jetzt steht der Start im Run-Schlüssel des angemeldeten
+  Benutzers (`HKCU`). Eine Aufgabe aus einer älteren Fassung entfernt der
+  Installer; hat sie ein Administrator angelegt, fragt Windows dafür einmal.
+- **Kein schwarzes Fenster mehr.** Der neue Starter
+  `kasseneck-connect-start.exe` startet den Agenten unsichtbar. Bisher beendete
+  das Schließen des Fensters auch Connect.
+- **Der Installer meldet, wenn etwas nicht geklappt hat.** `install-autostart`
+  wartet bis zu 20 s, bis der Agent antwortet, und meldet sonst einen Fehler;
+  der Installer zeigt ihn. Bisher endete er immer mit „fertig“.
+- **Nur ein Agent je Benutzer (Windows).** Ein zweiter Start endet mit „Connect
+  läuft schon.“ statt sich den nächsten Port zu nehmen.
+- Startmenü: „Kopplungscode“ und „Diagnose“ bleiben offen, bis man sie schließt.
+  Am Ende der Installation ist „Kopplungscode anzeigen“ nicht mehr vorausgewählt,
+  sonst stünde doch wieder ein schwarzes Fenster da.
+- CI: Installation, nächster Start, Update und Deinstallation als gewöhnlicher
+  Windows-Benutzer ohne Administratorrechte.
+
+## 1.6.0 — nur als Vorab-Fassung für einen Pilot
 
 USB-Bondrucker am Windows-PC und am Mac über die Druckerwarteschlange des
 Systems (Windows-Spooler, CUPS). Ein doppelter Bon ist schlimmer als ein

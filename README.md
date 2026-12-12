@@ -139,9 +139,12 @@ und `sudo pkgutil --forget at.kasseneck.connect`.
    Computer wurde durch Windows geschützt":
    **Weitere Informationen** anklicken → **Trotzdem ausführen**.
 3. Installiert wird ohne Administratorrechte nach
-   `%LocalAppData%\KasseneckConnect`. Der Installer legt danach die Aufgabe
-   „Kasseneck Connect" in der Aufgabenplanung an (Auslöser: bei der Anmeldung)
-   und startet den Agenten.
+   `%LocalAppData%\KasseneckConnect` – **nicht** „Als Administrator
+   ausführen“, sonst landet Connect womöglich bei einem anderen Benutzer. Der
+   Installer trägt den Start beim angemeldeten Benutzer ein (ab 1.6.1
+   Run-Schlüssel in `HKCU`, davor eine Aufgabe in der Aufgabenplanung) und
+   startet den Agenten ohne Fenster. Antwortet der Agent nicht, meldet es der
+   Installer.
 4. Im selben Ordner liegen auch `config.json` und `logs\` — alles gehört dem
    angemeldeten Benutzer. Beim Deinstallieren nimmt Windows nur die
    Programmdateien mit; Kopplung und Drucker bleiben stehen, bis der Ordner von
@@ -203,6 +206,7 @@ kasseneck-connect <befehl>
 |---|---|
 | `run` | Agent starten (lokale API auf `127.0.0.1:27182`, Fallback 27183–27189) |
 | `pair` | Kopplungscode für die Kasse anzeigen |
+| `start` | Agent ohne Fenster starten (nur Windows, ruft der Autostart) |
 | `install-autostart` | Autostart einrichten und Agenten starten |
 | `uninstall-autostart` | Autostart entfernen und Agenten anhalten |
 | `zertifikat-vertrauen` | der lokalen Zertifizierungsstelle für HTTPS vertrauen (nur Mac; macOS fragt einmal nach Kennwort oder Touch ID) |
@@ -221,7 +225,7 @@ Was `install-autostart` je System anlegt:
 | System | Eintrag |
 |---|---|
 | macOS | `~/Library/LaunchAgents/at.kasseneck.connect.plist` (`RunAtLoad`, `KeepAlive`), geladen mit `launchctl bootstrap gui/<uid>` |
-| Windows | Aufgabenplanung „Kasseneck Connect", Auslöser „Bei Anmeldung", `/RL LIMITED` |
+| Windows | Run-Schlüssel des Benutzers (`HKCU\…\CurrentVersion\Run`), Eintrag „Kasseneck Connect“: `kasseneck-connect-start.exe start` (bis 1.6.0 Aufgabenplanung) |
 | Linux | `~/.config/systemd/user/kasseneck-connect.service`, `systemctl --user enable --now` |
 
 Der Eintrag verweist immer auf die Binary, die den Befehl ausgeführt hat
@@ -949,6 +953,7 @@ letzten Fehlerzeilen aus dem Log.
 | Terminal: `terminal_unreachable` | Es ging nichts ans Terminal. Terminal an? Im selben Netz wie der Rechner? IP am Terminal ablesen oder `POST /v1/terminal/discover` |
 | Bon kam nicht | Log ansehen: `logs/connect.log`; bei `timeout` mit `mayHavePrinted` erst am Gerät nachsehen |
 | Agent startet nach dem Neustart nicht | `doctor` → Autostart-Zeile; notfalls `install-autostart` erneut |
+| Windows: schwarzes Fenster „kasseneck-connect“ | Fassung bis 1.6.0 oder eine Aufgabe davon: aktuelle Fassung installieren und die Nachfrage von Windows bestätigen |
 
 Ins Log kommen **keine Beleginhalte** — nur IDs, Fehlercodes und Klartext.
 Die Datei darf deshalb bedenkenlos an den Support gehen. `connect.log` wandert

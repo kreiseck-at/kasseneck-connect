@@ -4,6 +4,7 @@
 #
 # Ergebnis:
 #   build\kasseneck-connect-windows-x64.exe
+#   build\kasseneck-connect-start.exe                       (Starter ohne Fenster)
 #   build\KasseneckConnect-<version>-windows-x64.exe        (nur mit Inno Setup)
 #
 # Die erste Datei ist die nackte Binary (Eingang der Paketierung), die zweite
@@ -24,6 +25,19 @@ New-Item -ItemType Directory -Force -Path 'build' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "dart compile exe ist fehlgeschlagen." }
 
 Write-Host "Fertig: $out"
+
+# Der Starter ohne Fenster: dieselbe Binary, im PE-Kopf als Fensterprogramm
+# (Subsystem 2) statt Konsolenprogramm (3) gekennzeichnet. Der Autostart ruft
+# ihn, er startet den Agenten unsichtbar (lib/src/autostart/windows_start.dart).
+$starter = 'build\kasseneck-connect-start.exe'
+$bytes = [IO.File]::ReadAllBytes((Resolve-Path $out))
+$pe = [BitConverter]::ToInt32($bytes, 0x3C)
+if ([BitConverter]::ToUInt32($bytes, $pe) -ne 0x00004550) { throw 'Kein PE-Kopf gefunden.' }
+$subsystem = $pe + 24 + 68
+if ([BitConverter]::ToUInt16($bytes, $subsystem) -ne 3) { throw 'Unerwartetes Subsystem im PE-Kopf.' }
+$bytes[$subsystem] = 2
+[IO.File]::WriteAllBytes((Join-Path $root $starter), $bytes)
+Write-Host "Fertig: $starter"
 
 # Version aus der pubspec.yaml lesen — sie steht auch im Installer.
 $version = (Select-String -Path 'pubspec.yaml' -Pattern '^version:\s*(.+)$').Matches[0].Groups[1].Value.Trim()

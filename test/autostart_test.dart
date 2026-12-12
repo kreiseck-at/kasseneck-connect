@@ -33,10 +33,6 @@ void main() {
         retryPause: Duration.zero,
       );
 
-  WindowsAutostart windows({
-    String executable = r'C:\Users\Kasse\Connect\kasseneck-connect.exe',
-  }) => WindowsAutostart(executable: executable, runProcess: runner.runner);
-
   LinuxAutostart linux({
     String executable = '/opt/connect/kasseneck-connect',
   }) => LinuxAutostart(
@@ -262,76 +258,179 @@ void main() {
   });
 
   group('Windows', () {
-    test('legt die Aufgabe bei Anmeldung mit LIMITED an', () {
-      final args = schtasksCreateArguments(r'C:\Programme\connect.exe');
-      expect(args, <String>[
-        '/Create',
-        '/F',
-        '/SC',
-        'ONLOGON',
-        '/TN',
+    const agent =
+        r'C:\Users\Anna Muster\AppData\Local\KasseneckConnect\kasseneck-connect.exe';
+    const starter =
+        r'C:\Users\Anna Muster\AppData\Local\KasseneckConnect\kasseneck-connect-start.exe';
+
+    WindowsAutostart installiert({
+      Future<bool> Function()? agentAntwortet,
+      bool mitStarter = true,
+    }) => WindowsAutostart(
+      executable: agent,
+      runProcess: runner.runner,
+      agentAntwortet: agentAntwortet,
+      dateiDa: (pfad) => mitStarter && pfad == starter,
+      eigenePid: 4711,
+    );
+
+    setUp(() => runner.exitCodes['/Query'] = 1); // keine alte Aufgabe
+
+    test('der Eintrag steht beim Benutzer, der Pfad in Anführungszeichen', () {
+      expect(regAddArguments(starter), <String>[
+        'add',
+        r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run',
+        '/v',
         'Kasseneck Connect',
-        '/TR',
-        r'"C:\Programme\connect.exe" run',
-        '/RL',
-        'LIMITED',
+        '/t',
+        'REG_SZ',
+        '/d',
+        '"$starter" start',
+        '/f',
       ]);
     });
 
-    test('der Pfad in /TR steht in Anführungszeichen', () {
-      final args = schtasksCreateArguments(r'C:\Program Files\Kasseneck\c.exe');
-      expect(args[args.indexOf('/TR') + 1], startsWith('"'));
-      expect(args[args.indexOf('/TR') + 1], endsWith('" run'));
+    test('install trägt ein und startet ohne Fenster – nie über eine Aufgabe, '
+        'die Administratorrechte braucht', () async {
+      final result = await installiert().install();
+      expect(result.ok, isTrue);
+      expect(runner.calls.first.executable, 'reg');
+      expect(runner.calls.first.arguments, regAddArguments(starter));
+      expect(runner.calls.last.executable, starter);
+      expect(runner.calls.last.arguments, <String>['start']);
+      expect(runner.lines.where((z) => z.contains('/Create')), isEmpty);
     });
 
-    test('ein anders zerlegter Aufruf gilt nicht als Treffer', () async {
-      // `['/TN Kasseneck', 'Connect']` ergibt dieselbe Zeile wie
-      // `['/TN', 'Kasseneck Connect']`, ist als Aufruf aber etwas anderes.
-      await runner.runner('schtasks', <String>['/TN Kasseneck', 'Connect']);
+    test(
+      'ohne Installer (kein Starter daneben) startet die Binary selbst',
+      () async {
+        await installiert(mitStarter: false).install();
+        expect(runner.calls.first.arguments, regAddArguments(agent));
+        expect(runner.calls.last.executable, agent);
+      },
+    );
+
+    test('der Agent antwortet nicht: Fehler statt stillem Erfolg', () async {
+      final result = await installiert(
+        agentAntwortet: () async => false,
+      ).install();
+      expect(result.ok, isFalse);
+      expect(result.message, 'Connect wurde gestartet, antwortet aber nicht.');
       expect(
-        runner.sawCall('schtasks', <String>['/TN', 'Kasseneck Connect']),
-        isFalse,
+        (await installiert(agentAntwortet: () async => true).install()).ok,
+        isTrue,
       );
     });
 
-    test('Löschen erzwingt und nennt die Aufgabe', () {
-      expect(schtasksDeleteArguments(), <String>[
-        '/Delete',
-        '/F',
-        '/TN',
-        'Kasseneck Connect',
-      ]);
+    test('Eintrag oder Start scheitert: Fehler', () async {
+      runner.exitCodes['add'] = 1;
+      expect(
+        (await installiert().install()).message,
+        'Der Autostart ließ sich nicht eintragen.',
+      );
+      runner.exitCodes
+        ..remove('add')
+        ..['start'] = 70;
+      expect(
+        (await installiert().install()).message,
+        'Connect ließ sich nicht starten.',
+      );
     });
 
-    test('install ruft schtasks /Create und startet die Aufgabe', () async {
-      final result = await windows().install();
+    test(
+      'eine alte Aufgabe (bis 1.6.0) wird entfernt, sonst starteten beide',
+      () async {
+        runner.exitCodes['/Query'] = 1;
+        runner.exitCodeFolge['/Query'] = <int>[0, 1];
+        final result = await installiert().install();
+        expect(result.ok, isTrue);
+        expect(result.message, isNot(contains('alte Aufgabe')));
+        expect(
+          runner.lines,
+          contains('schtasks /Delete /F /TN Kasseneck Connect'),
+        );
+      },
+    );
 
-      expect(result.ok, isTrue);
-      expect(runner.calls.first.executable, 'schtasks');
-      expect(runner.calls.first.arguments.first, '/Create');
-      expect(runner.lines.last, 'schtasks /Run /TN Kasseneck Connect');
+    test(
+      'lässt sich die alte Aufgabe nicht entfernen, startet Connect trotzdem und sagt es',
+      () async {
+        runner.exitCodes['/Query'] = 0;
+        runner.exitCodes['/Delete'] = 1;
+        final result = await installiert().install();
+        expect(result.ok, isTrue);
+        expect(result.message, contains('alte Aufgabe'));
+      },
+    );
+
+    test(
+      'uninstall entfernt den Eintrag und beendet den Agenten, nie sich selbst',
+      () async {
+        final result = await installiert().uninstall();
+        expect(result.ok, isTrue);
+        expect(runner.sawCall('reg', regDeleteArguments()), isTrue);
+        expect(runner.calls.last.executable, 'taskkill');
+        expect(runner.calls.last.arguments, <String>[
+          '/F',
+          '/IM',
+          'kasseneck-connect.exe',
+          '/FI',
+          'PID ne 4711',
+        ]);
+      },
+    );
+
+    test('uninstall ohne Eintrag ist in Ordnung', () async {
+      runner.exitCodes['query'] = 1;
+      expect((await installiert().uninstall()).ok, isTrue);
+      expect(runner.sawCall('reg', regDeleteArguments()), isFalse);
     });
 
-    test('scheiterndes schtasks meldet einen Fehler', () async {
-      runner.exitCodes['/Create'] = 1;
-      final result = await windows().install();
-      expect(result.ok, isFalse);
+    test('isInstalled: der Eintrag oder die alte Aufgabe', () async {
+      expect(await installiert().isInstalled(), isTrue);
+      runner.exitCodes['query'] = 1;
+      expect(await installiert().isInstalled(), isFalse);
+      runner.exitCodes['/Query'] = 0;
+      expect(await installiert().isInstalled(), isTrue);
     });
 
-    test('uninstall ruft schtasks /Delete', () async {
-      final result = await windows().uninstall();
-      expect(result.ok, isTrue);
-      expect(runner.lines, <String>[
-        'schtasks /Delete /F /TN Kasseneck Connect',
-      ]);
+    test('der Starter ruft den Agenten daneben, der Agent sich selbst', () {
+      expect(agentNeben(starter), agent);
+      expect(
+        agentNeben(starter.toUpperCase()),
+        endsWith('kasseneck-connect.exe'),
+      );
+      expect(agentNeben(agent), agent);
+    });
+  });
+
+  group('warteAufAgent', () {
+    test('antwortet einer der acht Ports, ist er da', () async {
+      final gefragt = <int>[];
+      var runde = 0;
+      final da = await warteAufAgent(
+        probe: (port) async {
+          gefragt.add(port);
+          if (port == 27182) runde++;
+          return runde >= 3 && port == 27184
+              ? <String, Object?>{'ok': true}
+              : null;
+        },
+        takt: Duration.zero,
+      );
+      expect(da, isTrue);
+      expect(gefragt.toSet(), <int>{for (var p = 27182; p <= 27189; p++) p});
     });
 
-    test('isInstalled fragt die Aufgabenplanung', () async {
-      expect(await windows().isInstalled(), isTrue);
-      expect(runner.lines.last, 'schtasks /Query /TN Kasseneck Connect');
-
-      runner.exitCodes['/Query'] = 1;
-      expect(await windows().isInstalled(), isFalse);
+    test('antwortet keiner, endet es nach der Frist mit nein', () async {
+      expect(
+        await warteAufAgent(
+          probe: (_) async => null,
+          hoechstens: const Duration(milliseconds: 30),
+          takt: const Duration(milliseconds: 5),
+        ),
+        isFalse,
+      );
     });
   });
 

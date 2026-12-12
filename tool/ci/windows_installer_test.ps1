@@ -112,12 +112,51 @@ $zweiter = Als-Benutzer "`"$app\kasseneck-connect.exe`" run" 30
 Pruefe 'der Start über die alte Aufgabe endet von selbst' (($zweiter.Code -eq 0) -and ((Agenten).Count -eq 1)) "Code $($zweiter.Code) $($zweiter.Text)"
 schtasks /Delete /F /TN 'Kasseneck Connect' | Out-Null
 
+Copy-Item $app "$ordner\fenster" -Recurse -Force
+
 Write-Host '== Deinstallieren'
 $null = Als-Benutzer "start /wait `"`" `"$app\unins000.exe`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART" 120
 Start-Sleep 3
 Pruefe 'danach läuft kein Agent' ((Agenten).Count -eq 0)
 $eintrag = Als-Benutzer 'reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "Kasseneck Connect"'
 Pruefe 'der Autostart-Eintrag ist weg' ($eintrag.Code -ne 0) $eintrag.Text
+
+Write-Host '== Schwarzes Fenster'
+Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class Fenster {
+  delegate bool Rueckruf(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Rueckruf r, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  public static int Konsolen() {
+    int zahl = 0;
+    EnumWindows((h, l) => {
+      var name = new StringBuilder(256); GetClassName(h, name, 256);
+      var k = name.ToString();
+      if (IsWindowVisible(h) && (k == "ConsoleWindowClass" || k == "CASCADIA_HOSTING_WINDOW_CLASS")) zahl++;
+      return true;
+    }, IntPtr.Zero);
+    return zahl;
+  }
+}
+'@
+Beende-Agenten
+$vorher = [Fenster]::Konsolen()
+Start-Process "$ordner\fenster\kasseneck-connect-start.exe" -ArgumentList 'start'
+$a = Warte-Auf-Agent
+Start-Sleep 2
+$mitStarter = [Fenster]::Konsolen() - $vorher
+Pruefe 'über den Starter läuft der Agent ohne sichtbares Fenster' (($a.Count -eq 1) -and ($mitStarter -eq 0)) "Fenster: $mitStarter, Ports: $($a -join ', ')"
+Beende-Agenten
+# Gegenprobe: direkt gestartet (so machte es die Aufgabe) erscheint eines.
+$vorher = [Fenster]::Konsolen()
+Start-Process "$ordner\fenster\kasseneck-connect.exe" -ArgumentList 'run'
+$a = Warte-Auf-Agent
+Start-Sleep 2
+$direkt = [Fenster]::Konsolen() - $vorher
+Pruefe 'Gegenprobe: direkt gestartet wird ein Fenster gesehen' (($a.Count -eq 1) -and ($direkt -ge 1)) "Fenster: $direkt, Ports: $($a -join ', ')"
+Beende-Agenten
 
 Write-Host ''
 if ($fehler.Count -gt 0) {

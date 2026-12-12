@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 
 import 'agent.dart';
 import 'autostart/autostart.dart';
+import 'autostart/einmalig.dart';
+import 'autostart/windows_start.dart';
 import 'betrieb/betrieb_lock.dart';
 import 'config/paths.dart';
 import 'config/store.dart';
@@ -32,6 +34,7 @@ const int exitCodeFailed = 70;
 /// Befehle der Kommandozeile.
 const List<String> agentCommands = <String>[
   'run',
+  'start',
   'pair',
   'install-autostart',
   'uninstall-autostart',
@@ -101,6 +104,7 @@ Future<int> runCli(
   ProcessRunner? runProcess,
   ProcessStarter? startProcess,
   SpoolerFabrik? spooler,
+  int? Function(String agent)? ohneFenster,
   ({Duration Function() vergangen, Future<void> Function(Duration) warte})?
   messUhr,
 }) async {
@@ -149,7 +153,15 @@ Future<int> runCli(
       stdoutSink.writeln('$agentName $agentVersion');
       return 0;
     case 'run':
-      return _runAgent(
+      // Unter Windows nur ein Agent je Benutzer, siehe [EinmaligSperre].
+      final sperre = os == 'windows'
+          ? await EinmaligSperre.nimm(resolvedPaths.directory)
+          : null;
+      if (os == 'windows' && sperre == null) {
+        stdoutSink.writeln('Connect läuft schon.');
+        return 0;
+      }
+      final code = await _runAgent(
         resolvedPaths,
         stdoutSink,
         stderrSink,
@@ -169,6 +181,18 @@ Future<int> runCli(
           environment ?? Platform.environment,
         ),
       );
+      await sperre?.gibFrei();
+      return code;
+    case 'start':
+      if (os != 'windows') {
+        stderrSink.writeln('Den Start ohne Fenster gibt es nur unter Windows.');
+        return exitCodeFailed;
+      }
+      // Ohne Ausgabe: der Starter hat keine Konsole.
+      final eigene = Platform.resolvedExecutable;
+      return (ohneFenster ?? starteOhneFenster)(agentNeben(eigene)) == null
+          ? exitCodeFailed
+          : 0;
     case 'betrieb-abwarten':
       final gewartet = await warteAufFreienBetrieb(
         betriebLockDatei(resolvedPaths.directory),
@@ -710,6 +734,7 @@ void _writeUsage(StringSink sink, ArgParser parser) {
     ..writeln(
       '  run                  Agent starten (lokale API auf 127.0.0.1).',
     )
+    ..writeln('  start                Agent ohne Fenster starten (Windows).')
     ..writeln('  pair                 Kopplungscode für die Kasse anzeigen.')
     ..writeln('  install-autostart    Autostart einrichten.')
     ..writeln('  uninstall-autostart  Autostart entfernen.')

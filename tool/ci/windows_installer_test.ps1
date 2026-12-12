@@ -101,10 +101,16 @@ if ($befehl) {
   Pruefe 'ein zweiter Start ergibt keinen zweiten Agenten' (($a.Count -eq 1) -and ($nachher -eq $vorher)) "Ports: $($a -join ', '), Prozesse $vorher -> $nachher"
 }
 
-Write-Host '== Update über die laufende Fassung'
+Write-Host '== Update, dazu die Aufgabe einer älteren Fassung (als Administrator angelegt)'
+schtasks /Create /F /SC ONLOGON /TN 'Kasseneck Connect' /TR "`"$app\kasseneck-connect.exe`" run" /RL LIMITED | Out-Null
 $inst = Als-Benutzer "start /wait `"`" `"$ordner\installer.exe`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$ordner\update.log`"" 300
 $a = Warte-Auf-Agent
 Pruefe 'nach dem Update läuft genau ein Agent' (($inst.Code -eq 0) -and ($a.Count -eq 1)) "Code $($inst.Code), Ports: $($a -join ', ')"
+
+# Startet an diesem PC auch noch die alte Aufgabe, bleibt es bei einem Agenten.
+$zweiter = Als-Benutzer "`"$app\kasseneck-connect.exe`" run" 30
+Pruefe 'der Start über die alte Aufgabe endet von selbst' (($zweiter.Code -eq 0) -and ((Agenten).Count -eq 1)) "Code $($zweiter.Code) $($zweiter.Text)"
+schtasks /Delete /F /TN 'Kasseneck Connect' | Out-Null
 
 Write-Host '== Deinstallieren'
 $null = Als-Benutzer "start /wait `"`" `"$app\unins000.exe`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART" 120

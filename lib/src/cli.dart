@@ -425,8 +425,8 @@ Future<bool> neustartMoeglich(
 /// Der ganze Betrieb läuft in einer abgeschirmten Zone. Ein unbehandelter
 /// asynchroner Fehler — ein verwaistes `Future`, ein stolpernder
 /// Timer-Rückruf irgendwo im Druckstapel — würde den Prozess sonst mitreißen,
-/// und auf einem Windows-Kassenrechner startet ihn niemand neu: die Aufgabe
-/// der Aufgabenplanung greift erst bei der nächsten Anmeldung. Hier landet der
+/// und auf einem Windows-Kassenrechner startet ihn niemand neu: der
+/// Autostart greift erst bei der nächsten Anmeldung. Hier landet der
 /// Fehler im Log, und der Agent nimmt weiter Anfragen an.
 ///
 /// `Isolate.current.addErrorListener` hilft dabei ausdrücklich **nicht**: ein

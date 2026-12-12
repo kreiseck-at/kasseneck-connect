@@ -225,7 +225,7 @@ Was `install-autostart` je System anlegt:
 | System | Eintrag |
 |---|---|
 | macOS | `~/Library/LaunchAgents/at.kasseneck.connect.plist` (`RunAtLoad`, `KeepAlive`), geladen mit `launchctl bootstrap gui/<uid>` |
-| Windows | Aufgabenplanung „Kasseneck Connect", Auslöser „Bei Anmeldung", `/RL LIMITED` |
+| Windows | Run-Schlüssel des Benutzers (`HKCU\…\CurrentVersion\Run`), Eintrag „Kasseneck Connect“: `kasseneck-connect-start.exe start` (bis 1.6.0 Aufgabenplanung) |
 | Linux | `~/.config/systemd/user/kasseneck-connect.service`, `systemctl --user enable --now` |
 
 Der Eintrag verweist immer auf die Binary, die den Befehl ausgeführt hat
